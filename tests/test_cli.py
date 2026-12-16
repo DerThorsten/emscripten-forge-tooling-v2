@@ -132,5 +132,16 @@ def test_upload_dry_run(repo):
     assert emforge(repo, "upload", "osx-arm64", "--dry-run")["packages"] == []
 
 
+def test_delete_dry_run(repo):
+    result = emforge(repo, "delete", "noarch/foo-1.0-h123_0.conda", "--dry-run")
+    assert result == {"channel": "test-channel", "packages": ["noarch/foo-1.0-h123_0.conda"]}
+    bad = subprocess.run(
+        ["emforge", "delete", "foo-1.0-h123_0.conda", "--dry-run", "--config", str(repo / "emforge.toml")],
+        capture_output=True,
+        text=True,
+    )
+    assert bad.returncode != 0 and "<platform folder>/<file name>" in bad.stderr
+
+
 def test_platform_native_selects_native_recipes_only(repo):
     assert [o["name"] for o in emforge(repo, "list", "--platform", "native")] == ["mytool"]

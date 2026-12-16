@@ -219,6 +219,29 @@ def port_update(*recipes: str, all: bool = False, common: Common = Common()):
 
 
 @app.command
+def delete(*packages: str, common: Common = Common()):
+    """Delete package files from the channel. This cannot be undone.
+
+    Parameters
+    ----------
+    packages
+        Files as <platform folder>/<file name>, e.g. noarch/foo-1.0-h123_0.conda.
+    """
+    config = config_module.load(common.config)
+    runner = Runner(common.dry_run)
+    for package in packages:
+        if package.count("/") != 1 or not package.endswith((".conda", ".tar.bz2")):
+            raise SystemExit(f"error: {package} is not <platform folder>/<file name>, e.g. noarch/foo-1.0-h123_0.conda")
+    for package in packages:
+        runner.run([sys.executable, "-m", "emforge.prefix", config.upload_channel, package])
+    _emit(
+        common,
+        {"channel": config.upload_channel, "packages": list(packages)},
+        [f"{'would delete' if common.dry_run else 'deleted'} {len(packages)} package(s) from {config.upload_channel}"],
+    )
+
+
+@app.command
 def upload(*subdirs: str, attestation: bool = False, common: Common = Common()):
     """Upload the packages in the output folder to the channel.
 

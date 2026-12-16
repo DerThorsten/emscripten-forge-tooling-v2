@@ -46,7 +46,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `dependents`, `order`, `build`, `upload`, `lint`, `port add`,
+Commands: `list`, `dependents`, `order`, `build`, `upload`, `delete`, `lint`, `port add`,
 `port status`, `port update`. Planned: `migration`, version bumps.
 
 - `pixi run test`: the tests. They run the real `emforge` and the real
@@ -68,6 +68,9 @@ Commands: `list`, `dependents`, `order`, `build`, `upload`, `lint`, `port add`,
   kept). State is `ported.json` in the recipes repo. It only changes files in
   the working tree; it does not commit or open pull requests.
 - `emforge/lint.py`: rules checked on the rendered recipes.
+- `emforge/prefix.py`: deletes a package file from the prefix.dev channel, with
+  an API key or the trusted-publishing identity of the GitHub workflow. The
+  only GitHub-specific code.
 - `emforge/runner.py`: the only place with outside effects; implements `--dry-run`.
 - `emforge/cli.py`: the commands. Keep them thin.
 - `spike/`: throwaway experiments that informed the design; not part of the package.
