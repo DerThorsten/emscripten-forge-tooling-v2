@@ -46,8 +46,8 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `dependents`, `order`, `build`, `upload`, `port add`,
-`port status`, `port update`. Planned: `lint`, `migration`, version bumps.
+Commands: `list`, `dependents`, `order`, `build`, `upload`, `lint`, `port add`,
+`port status`, `port update`. Planned: `migration`, version bumps.
 
 - `pixi run test`: the tests. They run the real `emforge` and the real
   rattler-build render on the tiny recipes repo in `tests/data/repo`; nothing
@@ -67,12 +67,18 @@ Commands: `list`, `dependents`, `order`, `build`, `upload`, `port add`,
   later merges old-repo changes into them (3-way per file, local changes are
   kept). State is `ported.json` in the recipes repo. It only changes files in
   the working tree; it does not commit or open pull requests.
+- `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/runner.py`: the only place with outside effects; implements `--dry-run`.
 - `emforge/cli.py`: the commands. Keep them thin.
 - `spike/`: throwaway experiments that informed the design; not part of the package.
 
 ## Known limits
 
+- Several recipes may produce the same package name in different versions
+  (python 3.14 and 3.15). The graph has one node per name, so `dependents` and
+  `build` treat all versions of a name together.
+- `lint` has two rules so far (`duplicate-package`, `noarch-in-wasm`). The
+  emscripten-abi rule needs built packages and is not written yet.
 - The graph uses package names from unsolved renders. Solved information (run
   exports, which channel a dependency comes from) is not used yet; see
   `spike/README.md`.

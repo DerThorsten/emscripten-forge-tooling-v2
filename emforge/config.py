@@ -32,6 +32,7 @@ class Config:
     recipe_dirs: list[RecipeDir]
     rattler_build: str
     port: Port | None
+    noarch_allowed: list[str]  # packages in wasm folders that may be noarch
 
 
 def load(path: Path) -> Config:
@@ -42,6 +43,7 @@ def load(path: Path) -> Config:
     root = path.parent
     port = data.get("port")
     return Config(
+        noarch_allowed=data.get("noarch_allowed", []),
         port=port and Port((root / port["source"]).resolve(), port.get("ref", "HEAD"), port["paths"]),
         root=root,
         channels=data["channels"],

@@ -95,6 +95,32 @@ def test_build_since(repo):
     assert result["packages"] == ["pkgc"]
 
 
+def test_lint(repo):
+    assert emforge(repo, "lint") == []
+
+    def add(folder, text):
+        (repo / folder).mkdir(parents=True)
+        (repo / folder / "recipe.yaml").write_text(text)
+
+    add("recipes/recipes_wasm/purepy", "package: {name: purepy, version: '1'}\nbuild: {noarch: generic}\n")
+    add("recipes/recipes_wasm/portable", "package: {name: portable, version: '1'}\nbuild: {noarch: generic}\n")
+    add("recipes/recipes_wasm/other/liba-again", "package: {name: liba, version: '1.0'}\n")
+    # the same name in another version is fine (python 3.14 next to python 3.15)
+    add("recipes/recipes_wasm/other/liba2", "package: {name: liba, version: '2.0'}\n")
+    config = repo / "emforge.toml"
+    config.write_text('noarch_allowed = ["portable"]\n' + config.read_text())
+
+    cmd = ["emforge", "lint", "--json", "--platform", "emscripten-wasm32", "--config", str(repo / "emforge.toml")]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    assert result.returncode == 1
+    found = {(p["rule"], p["package"], Path(p["recipe_dir"]).name) for p in json.loads(result.stdout)}
+    assert found == {
+        ("noarch-in-wasm", "purepy", "purepy"),
+        ("duplicate-package", "liba", "liba"),
+        ("duplicate-package", "liba", "liba-again"),
+    }
+
+
 def test_upload_dry_run(repo):
     package = repo / "output" / "emscripten-wasm32" / "liba-1.0-h_0.conda"
     package.parent.mkdir(parents=True)

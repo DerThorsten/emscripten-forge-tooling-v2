@@ -27,4 +27,6 @@ class Runner:
         if self.dry_run:
             print("dry-run:", shlex.join(cmd), file=sys.stderr)
             return
-        subprocess.run(cmd, cwd=cwd, check=True)
+        code = subprocess.run(cmd, cwd=cwd).returncode
+        if code != 0:
+            raise SystemExit(f"error: command failed with exit code {code}: {shlex.join(cmd)}")

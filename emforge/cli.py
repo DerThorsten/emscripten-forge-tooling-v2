@@ -11,6 +11,7 @@ from cyclopts import App, Parameter
 
 from . import config as config_module
 from . import port
+from .lint import lint
 from .graph import build_graph, build_order, dependents as graph_dependents
 from .render import Output, render_all, render_command
 from .runner import Runner
@@ -143,6 +144,17 @@ def build(
         {"packages": ordered, "commands": runner.recorded},
         [f"{'would run' if common.dry_run else 'ran'} {len(recipes)} recipe build(s) for: {' '.join(ordered) or 'nothing'}"],
     )
+
+
+@app.command(name="lint")
+def lint_(*, platform: str | None = None, common: Common = Common()):
+    """Check all recipes against the repo rules; exits with code 1 if a rule is broken."""
+    config, outputs, _ = _load(common, platform)
+    problems = lint(config, outputs)
+    lines = [f"{os.path.relpath(p['recipe_dir'], config.root)}: [{p['rule']}] {p['message']}" for p in problems]
+    _emit(common, problems, lines or ["no problems found"])
+    if problems:
+        raise SystemExit(1)
 
 
 port_app = App(name="port", help="Carry recipes and later fixes over from the old recipes repo.")
