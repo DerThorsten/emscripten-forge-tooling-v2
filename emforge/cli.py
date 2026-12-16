@@ -166,8 +166,15 @@ port_app = App(name="port", help="Carry recipes and later fixes over from the ol
 app.command(port_app)
 
 
+def _port_config(common: Common, ref: str | None):
+    config = config_module.load(common.config)
+    if ref and config.port:
+        config.port.ref = ref
+    return config
+
+
 @port_app.command(name="add")
-def port_add(source: str, *, to: str | None = None, common: Common = Common()):
+def port_add(source: str, *, to: str | None = None, ref: str | None = None, common: Common = Common()):
     """Copy a recipe folder from the old repo and record where it came from.
 
     Parameters
@@ -176,8 +183,11 @@ def port_add(source: str, *, to: str | None = None, common: Common = Common()):
         Recipe folder in the old repo, e.g. recipes/recipes_wasm/numpy.
     to
         Folder in this repo; default is the same path as in the old repo.
+    ref
+        Git ref of the old repo to copy from, e.g. the branch of an open pull
+        request; default is the ref in emforge.toml.
     """
-    result = port.add(config_module.load(common.config), source, to, common.dry_run)
+    result = port.add(_port_config(common, ref), source, to, common.dry_run)
     verb = "would copy" if common.dry_run else "copied"
     _emit(common, result, [f"{verb} {len(result['files'])} file(s) from {result['source']} to {result['dest']}"])
 
@@ -194,7 +204,7 @@ def port_status(*, common: Common = Common()):
 
 
 @port_app.command(name="update")
-def port_update(*recipes: str, all: bool = False, common: Common = Common()):
+def port_update(*recipes: str, all: bool = False, ref: str | None = None, common: Common = Common()):
     """Merge what changed in the old repo into ported recipes; changes made here are kept.
 
     Files that cannot be merged cleanly get conflict markers and are reported;
@@ -206,8 +216,11 @@ def port_update(*recipes: str, all: bool = False, common: Common = Common()):
         Ported recipe folders in this repo.
     all
         Update every ported recipe that changed in the old repo.
+    ref
+        Git ref of the old repo to merge from, e.g. the branch of an open pull
+        request; default is the ref in emforge.toml.
     """
-    config = config_module.load(common.config)
+    config = _port_config(common, ref)
     results = [port.update(config, dest, common.dry_run) for dest in (port.status(config)["changed"] if all else recipes)]
     lines = []
     for result in results:
