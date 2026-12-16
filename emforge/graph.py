@@ -1,9 +1,10 @@
 """Dependency graph between our own packages.
 
 Nodes are package names. An edge `a -> b` means "b needs a". A requirement is
-ours exactly when one of our recipes produces a package of that name: our
-channel has the highest priority, so the solver would pick ours over a package
-of the same name from conda-forge.
+ours when one of our recipes produces a package of that name for the platform
+the requirement is installed on: our channel has the highest priority, so the
+solver would pick ours over a package of the same name from conda-forge. The
+`python` a wasm package is built with is conda-forge's, not our wasm `python`.
 """
 
 import networkx as nx
@@ -11,14 +12,24 @@ import networkx as nx
 from .render import KINDS, Output
 
 
+def _fits(producer: Output, consumer: Output, kind: str) -> bool:
+    """Can `producer` be what `consumer` installs for a requirement of `kind`?"""
+    if producer.platform == "noarch" or kind == "test":  # tests install for both platforms
+        return True
+    native = kind == "build" or consumer.build_for is None
+    return (producer.build_for is None) == native
+
+
 def build_graph(outputs: list[Output]) -> nx.DiGraph:
     graph = nx.DiGraph()
+    producers = {}
     for output in outputs:
         graph.add_node(output.name)
+        producers.setdefault(output.name, []).append(output)
     for output in outputs:
         for kind in KINDS:
             for dep in output.requirements[kind]:
-                if dep in graph and dep != output.name:
+                if dep != output.name and any(_fits(p, output, kind) for p in producers.get(dep, [])):
                     kinds = graph.get_edge_data(dep, output.name, {}).get("kinds", set())
                     graph.add_edge(dep, output.name, kinds=kinds | {kind})
     return graph

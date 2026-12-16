@@ -79,7 +79,9 @@ Commands: `list`, `dependents`, `order`, `build`, `upload`, `lint`, `port add`,
   `build` treat all versions of a name together.
 - `lint` has two rules so far (`duplicate-package`, `noarch-in-wasm`). The
   emscripten-abi rule needs built packages and is not written yet.
-- The graph uses package names from unsolved renders. Solved information (run
+- The graph uses package names from unsolved renders. A name is ours only if
+  we build it for the platform it is installed on (build requirements: native;
+  host and run: the target; noarch: everywhere). Solved information (run
   exports, which channel a dependency comes from) is not used yet; see
   `spike/README.md`.
 - No render cache: every command renders all recipes (about 2 s for the old
