@@ -141,7 +141,12 @@ def build(
 
     _emit(
         common,
-        {"packages": ordered, "commands": runner.recorded},
+        {
+            "packages": ordered,
+            # CI uses this to decide which machines are needed at all.
+            "platforms": sorted({o.platform for o in outputs if o.name in ordered}),
+            "commands": runner.recorded,
+        },
         [f"{'would run' if common.dry_run else 'ran'} {len(recipes)} recipe build(s) for: {' '.join(ordered) or 'nothing'}"],
     )
 

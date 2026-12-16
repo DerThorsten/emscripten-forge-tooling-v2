@@ -70,6 +70,7 @@ def test_unknown_package_fails(repo):
 def test_build_dry_run(repo):
     result = emforge(repo, "build", "libb", "--with-dependents", "--platform", "emscripten-wasm32", "--dry-run")
     assert result["packages"] == ["libb", "libb-tests", "pkgc"]
+    assert result["platforms"] == ["emscripten-wasm32"]
     # libb and libb-tests come from one recipe: two builds, not three
     recipes = [cmd[cmd.index("--recipe") + 1] for cmd in result["commands"]]
     assert [Path(r).name for r in recipes] == ["folder-name-is-not-the-package-name", "pkgc"]
