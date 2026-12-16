@@ -1,0 +1,25 @@
+from pathlib import Path
+
+from emforge.graph import build_graph
+from emforge.render import KINDS, Output
+
+
+def output(name, platform, build_for, **requirements):
+    reqs = {kind: requirements.get(kind, []) for kind in KINDS}
+    return Output(name, "1", "0", platform, build_for, Path(name), reqs)
+
+
+def test_a_dependency_is_ours_only_on_the_platform_we_build_it_for():
+    wasm = "emscripten-wasm32"
+    graph = build_graph(
+        [
+            output("python", wasm, wasm, build=["python"]),
+            output("tool", "osx-arm64", None, host=["python"], run=["python"]),
+            output("ext", wasm, wasm, build=["python", "tool"], host=["python"]),
+            output("helper", "noarch", wasm),
+            output("other", "osx-arm64", None, build=["helper"], host=["ext"]),
+        ]
+    )
+    # The native tool uses conda-forge's python, the wasm extension ours; noarch fits everywhere.
+    assert sorted(graph.edges) == [("helper", "other"), ("python", "ext"), ("tool", "ext")]
+    assert graph.edges["python", "ext"]["kinds"] == {"host"}
