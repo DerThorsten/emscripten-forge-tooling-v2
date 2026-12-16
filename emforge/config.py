@@ -14,6 +14,15 @@ class RecipeDir:
 
 
 @dataclass
+class Port:
+    """Where `emforge port` takes recipes from: a local checkout of the old repo."""
+
+    source: Path
+    ref: str  # git ref in that checkout, e.g. upstream/emscripten-6x
+    paths: list[str]  # folders in the old repo that contain recipes
+
+
+@dataclass
 class Config:
     root: Path
     channels: list[str]  # in priority order, our own channel first
@@ -22,6 +31,7 @@ class Config:
     output_dir: Path
     recipe_dirs: list[RecipeDir]
     rattler_build: str
+    port: Port | None
 
 
 def load(path: Path) -> Config:
@@ -30,7 +40,9 @@ def load(path: Path) -> Config:
         raise SystemExit(f"error: no config file at {path}; run emforge in a recipes repo or pass --config")
     data = tomllib.loads(path.read_text())
     root = path.parent
+    port = data.get("port")
     return Config(
+        port=port and Port((root / port["source"]).resolve(), port.get("ref", "HEAD"), port["paths"]),
         root=root,
         channels=data["channels"],
         upload_channel=data["upload_channel"],

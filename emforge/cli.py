@@ -10,6 +10,7 @@ from typing import Annotated
 from cyclopts import App, Parameter
 
 from . import config as config_module
+from . import port
 from .graph import build_graph, build_order, dependents as graph_dependents
 from .render import Output, render_all, render_command
 from .runner import Runner
@@ -142,6 +143,62 @@ def build(
         {"packages": ordered, "commands": runner.recorded},
         [f"{'would run' if common.dry_run else 'ran'} {len(recipes)} recipe build(s) for: {' '.join(ordered) or 'nothing'}"],
     )
+
+
+port_app = App(name="port", help="Carry recipes and later fixes over from the old recipes repo.")
+app.command(port_app)
+
+
+@port_app.command(name="add")
+def port_add(source: str, *, to: str | None = None, common: Common = Common()):
+    """Copy a recipe folder from the old repo and record where it came from.
+
+    Parameters
+    ----------
+    source
+        Recipe folder in the old repo, e.g. recipes/recipes_wasm/numpy.
+    to
+        Folder in this repo; default is the same path as in the old repo.
+    """
+    result = port.add(config_module.load(common.config), source, to, common.dry_run)
+    verb = "would copy" if common.dry_run else "copied"
+    _emit(common, result, [f"{verb} {len(result['files'])} file(s) from {result['source']} to {result['dest']}"])
+
+
+@port_app.command(name="status")
+def port_status(*, common: Common = Common()):
+    """Show ported recipes that changed in the old repo, and old recipes not ported yet."""
+    result = port.status(config_module.load(common.config))
+    lines = [f"changed in the old repo: {dest}" for dest in result["changed"]]
+    lines.append(f"{result['up_to_date']} ported recipe(s) up to date, {len(result['unported'])} not ported yet")
+    if result["changed"]:
+        lines.append("next: emforge port update --all")
+    _emit(common, result, lines)
+
+
+@port_app.command(name="update")
+def port_update(*recipes: str, all: bool = False, common: Common = Common()):
+    """Merge what changed in the old repo into ported recipes; changes made here are kept.
+
+    Files that cannot be merged cleanly get conflict markers and are reported;
+    the command then exits with code 1.
+
+    Parameters
+    ----------
+    recipes
+        Ported recipe folders in this repo.
+    all
+        Update every ported recipe that changed in the old repo.
+    """
+    config = config_module.load(common.config)
+    results = [port.update(config, dest, common.dry_run) for dest in (port.status(config)["changed"] if all else recipes)]
+    lines = []
+    for result in results:
+        lines.append(f"{result['dest']}: {len(result['applied'])} file(s) merged, {len(result['conflicts'])} conflict(s)")
+        lines += [f"  conflict: {result['dest']}/{rel}" for rel in result["conflicts"]]
+    _emit(common, results, lines or ["nothing to update"])
+    if any(result["conflicts"] for result in results):
+        raise SystemExit(1)
 
 
 @app.command

@@ -46,8 +46,8 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `dependents`, `order`, `build`, `upload`. Planned: `lint`,
-`port`, `migration`, version bumps.
+Commands: `list`, `dependents`, `order`, `build`, `upload`, `port add`,
+`port status`, `port update`. Planned: `lint`, `migration`, version bumps.
 
 - `pixi run test`: the tests. They run the real `emforge` and the real
   rattler-build render on the tiny recipes repo in `tests/data/repo`; nothing
@@ -63,6 +63,10 @@ Commands: `list`, `dependents`, `order`, `build`, `upload`. Planned: `lint`,
 - `emforge/render.py`: finds `recipe.yaml` files and renders each with
   `rattler-build --render-only` (no solve, so it works on an empty channel).
 - `emforge/graph.py`: dependency graph by package name, dependents, build order.
+- `emforge/port.py`: copies recipes from a local checkout of the old repo and
+  later merges old-repo changes into them (3-way per file, local changes are
+  kept). State is `ported.json` in the recipes repo. It only changes files in
+  the working tree; it does not commit or open pull requests.
 - `emforge/runner.py`: the only place with outside effects; implements `--dry-run`.
 - `emforge/cli.py`: the commands. Keep them thin.
 - `spike/`: throwaway experiments that informed the design; not part of the package.
