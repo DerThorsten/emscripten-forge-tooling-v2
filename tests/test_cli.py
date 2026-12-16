@@ -128,3 +128,8 @@ def test_upload_dry_run(repo):
     (repo / "output" / "bld").mkdir()
     result = emforge(repo, "upload", "--dry-run")
     assert result == {"channel": "test-channel", "packages": [str(package)]}
+    assert emforge(repo, "upload", "osx-arm64", "--dry-run")["packages"] == []
+
+
+def test_platform_native_selects_native_recipes_only(repo):
+    assert [o["name"] for o in emforge(repo, "list", "--platform", "native")] == ["mytool"]

@@ -116,7 +116,7 @@ def build(
     with_dependents
         Also build everything that needs the selected packages.
     platform
-        Only build wasm recipes for this platform.
+        Only build wasm recipes for this platform; `native` builds the native recipes only.
     extra
         Extra argument passed to rattler-build; repeat for several.
     """
@@ -214,17 +214,20 @@ def port_update(*recipes: str, all: bool = False, common: Common = Common()):
 
 
 @app.command
-def upload(*, attestation: bool = False, common: Common = Common()):
-    """Upload every package in the output folder to the channel.
+def upload(*subdirs: str, attestation: bool = False, common: Common = Common()):
+    """Upload the packages in the output folder to the channel.
 
     Parameters
     ----------
+    subdirs
+        Only upload these platform folders, e.g. osx-arm64; default is all.
     attestation
         Generate a sigstore attestation; only works in CI with trusted publishing.
     """
     config = config_module.load(common.config)
     runner = Runner(common.dry_run)
     packages = sorted(config.output_dir.glob("*/*.conda")) + sorted(config.output_dir.glob("*/*.tar.bz2"))
+    packages = [p for p in packages if not subdirs or p.parent.name in subdirs]
     for package in packages:
         cmd = [config.rattler_build, "upload", "prefix", "--channel", config.upload_channel]
         runner.run(cmd + (["--generate-attestation"] if attestation else []) + [str(package)])

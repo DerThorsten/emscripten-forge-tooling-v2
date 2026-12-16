@@ -101,9 +101,12 @@ def render_all(config: Config, platform: str | None = None) -> tuple[list[Output
     """Render every recipe. Returns the outputs and the recipes that failed.
 
     With `platform`, wasm recipes are rendered for that platform only; native
-    recipes are always included because wasm builds need them.
+    recipes are always included because wasm builds need them. The platform
+    `native` selects the native recipes alone.
     """
     jobs = [(d, p) for d, p in find_recipes(config) if platform in (None, p) or p is None]
+    if platform not in (None, "native") and not any(p == platform for _, p in jobs):
+        raise SystemExit(f"error: no recipe folder in emforge.toml is built for platform {platform}")
 
     def job(args):
         try:
