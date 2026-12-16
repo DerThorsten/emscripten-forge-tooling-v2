@@ -1,0 +1,104 @@
+"""End-to-end tests: run the real `emforge` on a tiny recipes repo.
+
+Nothing is built or uploaded; rendering is real, everything with an effect
+runs with --dry-run.
+"""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+DATA = Path(__file__).parent / "data" / "repo"
+
+
+@pytest.fixture
+def repo(tmp_path):
+    shutil.copytree(DATA, tmp_path / "repo")
+    return tmp_path / "repo"
+
+
+def emforge(repo, *args):
+    cmd = ["emforge", *args, "--json", "--config", str(repo / "emforge.toml")]
+    return json.loads(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout)
+
+
+def git(repo, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, check=True, capture_output=True)
+
+
+def test_list_finds_nested_recipes_by_package_name(repo):
+    outputs = emforge(repo, "list", "--platform", "emscripten-wasm32")
+    assert [o["name"] for o in outputs] == ["liba", "libb", "libb-tests", "mytool", "pkgc"]
+    libb = outputs[1]
+    assert libb["platform"] == "emscripten-wasm32"
+    assert libb["recipe_dir"].endswith("folder-name-is-not-the-package-name")
+    # requirements of the staging output count for the packages inheriting from it
+    assert libb["requirements"]["host"] == ["liba"]
+
+
+def test_list_all_platforms(repo):
+    outputs = emforge(repo, "list")
+    platforms = {o["platform"] for o in outputs if o["name"] == "liba"}
+    assert platforms == {"emscripten-wasm32", "emscripten-wasm64"}
+    # the native recipe is rendered once, for the machine running the test
+    assert len([o for o in outputs if o["name"] == "mytool"]) == 1
+
+
+def test_dependents(repo):
+    assert emforge(repo, "dependents", "liba") == ["libb", "libb-tests", "pkgc"]
+    # liba is only tested with pkgc, so it is not a dependent of pkgc
+    assert emforge(repo, "dependents", "pkgc") == []
+    assert emforge(repo, "dependents", "libb-tests") == []
+
+
+def test_order_breaks_test_cycle(repo):
+    assert emforge(repo, "order") == ["mytool", "liba", "libb", "libb-tests", "pkgc"]
+    assert emforge(repo, "order", "pkgc", "liba") == ["liba", "pkgc"]
+
+
+def test_unknown_package_fails(repo):
+    result = subprocess.run(
+        ["emforge", "order", "nope", "--config", str(repo / "emforge.toml")], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "unknown package(s): nope" in result.stderr
+
+
+def test_build_dry_run(repo):
+    result = emforge(repo, "build", "libb", "--with-dependents", "--platform", "emscripten-wasm32", "--dry-run")
+    assert result["packages"] == ["libb", "libb-tests", "pkgc"]
+    # libb and libb-tests come from one recipe: two builds, not three
+    recipes = [cmd[cmd.index("--recipe") + 1] for cmd in result["commands"]]
+    assert [Path(r).name for r in recipes] == ["folder-name-is-not-the-package-name", "pkgc"]
+    for cmd in result["commands"]:
+        assert cmd[cmd.index("--target-platform") + 1] == "emscripten-wasm32"
+    assert not (repo / "output").exists()
+
+
+def test_build_native_has_no_target_platform(repo):
+    result = emforge(repo, "build", "mytool", "--dry-run")
+    assert len(result["commands"]) == 1
+    assert "--target-platform" not in result["commands"][0]
+
+
+def test_build_since(repo):
+    git(repo, "init", "-q")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "first")
+    (repo / "recipes/recipes_wasm/pkgc/build.sh").write_text("echo changed\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "second")
+    result = emforge(repo, "build", "--since", "HEAD~1", "--platform", "emscripten-wasm64", "--dry-run")
+    assert result["packages"] == ["pkgc"]
+
+
+def test_upload_dry_run(repo):
+    package = repo / "output" / "emscripten-wasm32" / "liba-1.0-h_0.conda"
+    package.parent.mkdir(parents=True)
+    package.write_text("")
+    (repo / "output" / "bld").mkdir()
+    result = emforge(repo, "upload", "--dry-run")
+    assert result == {"channel": "test-channel", "packages": [str(package)]}

@@ -1,0 +1,120 @@
+"""Find recipes and render them with rattler-build.
+
+A recipe is a folder with a `recipe.yaml`, at any depth. What it produces is
+only known after rendering: one `Output` per package, variant and platform.
+Rendering is done without solving, so it also works while our channel is empty.
+"""
+
+import json
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from .config import Config
+
+# Requirement kinds, in the order they are needed during a build.
+KINDS = ("build", "host", "run", "test")
+
+
+@dataclass
+class Output:
+    name: str
+    version: str
+    build_string: str
+    platform: str  # platform of the package, e.g. emscripten-wasm32, osx-arm64 or noarch
+    build_for: str | None  # target platform to build the recipe with; None means native
+    recipe_dir: Path
+    requirements: dict[str, list[str]]  # kind -> package names
+
+    def to_json(self) -> dict:
+        return asdict(self) | {"recipe_dir": str(self.recipe_dir)}
+
+
+def _names(items) -> list[str]:
+    """Package names of a rendered requirement list."""
+    names = []
+    for item in items or []:
+        if isinstance(item, str):
+            names.append(item.split()[0])
+        else:  # {"pin_subpackage": {"name": ...}} or {"pin_compatible": {...}}
+            names.extend(pin["name"] for pin in item.values())
+    return names
+
+
+def _requirements(recipe: dict) -> dict[str, list[str]]:
+    reqs = {kind: [] for kind in KINDS}
+    # What a staging output needs is needed by every output inheriting from it.
+    sections = [recipe.get("requirements", {})]
+    sections += [cache.get("requirements", {}) for cache in recipe.get("staging_caches", [])]
+    for section in sections:
+        for kind in ("build", "host", "run"):
+            reqs[kind] += _names(section.get(kind))
+    for test in recipe.get("tests", []):
+        for names in (test.get("requirements") or {}).values():
+            reqs["test"] += _names(names)
+    return {kind: sorted(set(names)) for kind, names in reqs.items()}
+
+
+def find_recipes(config: Config) -> list[tuple[Path, str | None]]:
+    """All (recipe dir, target platform) pairs. Platform None means native."""
+    found = []
+    for recipe_dir in config.recipe_dirs:
+        for recipe in sorted(recipe_dir.path.rglob("recipe.yaml")):
+            for platform in recipe_dir.platforms or [None]:
+                found.append((recipe.parent, platform))
+    return found
+
+
+def render_command(config: Config, recipe_dir: Path, platform: str | None) -> list[str]:
+    """The rattler-build arguments shared by rendering and building."""
+    cmd = [config.rattler_build, "build", "--recipe", str(recipe_dir)]
+    if platform:
+        cmd += ["--target-platform", platform]
+    if config.variant_config.is_file():
+        cmd += ["--variant-config", str(config.variant_config)]
+    for channel in config.channels:
+        cmd += ["--channel", channel]
+    return cmd + ["--output-dir", str(config.output_dir)]
+
+
+def render_recipe(config: Config, recipe_dir: Path, platform: str | None) -> list[Output]:
+    cmd = render_command(config, recipe_dir, platform) + ["--render-only", "--quiet"]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip())
+    return [
+        Output(
+            name=o["recipe"]["package"]["name"],
+            version=o["recipe"]["package"]["version"],
+            build_string=o["recipe"]["build"]["string"],
+            platform=o["build_configuration"]["target_platform"],
+            build_for=platform,
+            recipe_dir=recipe_dir,
+            requirements=_requirements(o["recipe"]),
+        )
+        for o in json.loads(result.stdout)
+    ]
+
+
+def render_all(config: Config, platform: str | None = None) -> tuple[list[Output], list[dict]]:
+    """Render every recipe. Returns the outputs and the recipes that failed.
+
+    With `platform`, wasm recipes are rendered for that platform only; native
+    recipes are always included because wasm builds need them.
+    """
+    jobs = [(d, p) for d, p in find_recipes(config) if platform in (None, p) or p is None]
+
+    def job(args):
+        try:
+            return render_recipe(config, *args), None
+        except RuntimeError as error:
+            return [], {"recipe_dir": str(args[0]), "platform": args[1], "error": str(error)}
+
+    outputs, failures = [], []
+    with ThreadPoolExecutor() as pool:
+        for rendered, failure in pool.map(job, jobs):
+            outputs += rendered
+            if failure:
+                failures.append(failure)
+    return outputs, failures

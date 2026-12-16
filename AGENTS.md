@@ -1,0 +1,76 @@
+# emscripten-forge tooling (v2)
+
+The `emforge` Python package and CLI that builds, tests, uploads, ports and
+migrates emscripten-forge packages. Recipes live in a different repo.
+
+Status: early rewrite. If something below says "planned", it does not exist yet.
+
+## The three repos
+
+- `emscripten-forge-tooling-v2` (this one): the `emforge` package. No recipes.
+- `emscripten-forge-recipes-v2`: recipes, `variant.yaml`, channel config, CI workflows.
+- `emscripten-forge-migrations-v2`: migration definitions and their per-package state.
+
+The old monorepo `emscripten-forge/recipes` (tooling in `emci/`) is the thing
+being replaced. Fixes are still carried over from it with `emforge port` (planned).
+
+## Design rules
+
+- Keep it simple. Less code is better.
+- Logic lives in `emforge`; CI workflows only call `pixi run emforge ...`.
+  Nothing may depend on GitHub except one small adapter.
+- Do not reimplement what rattler-build / py-rattler already do (rendering,
+  variants, run exports, solving). Call them.
+- A recipe is identified by its rendered package name, never by its folder name.
+  Recipes may be nested at any depth.
+- The dependency graph is built from rendered and solved recipes, with the same
+  channel order as the build. Never from parsing raw `recipe.yaml`.
+- The channel and the variant file are config values passed in, never hardcoded.
+
+## CLI rules (so agents can use it)
+
+- Every command is one plain, non-interactive call.
+- Every command has `--json` and `--dry-run`.
+- All outside effects (git branch, commit, push, PR, comment, upload) go through
+  one adapter. `--dry-run` swaps it for one that only records and prints what
+  would happen; all logic before it runs for real. Tests use the same recorder,
+  so every change is testable before it is merged.
+- Exit code 0 means success; error messages name the next command to run.
+- `emforge --help` is the reference. Do not document commands by hand elsewhere.
+
+## Working here
+
+- Build system is pixi. Run everything as `pixi run <task>`.
+- CLI framework is cyclopts.
+- Update this file in the same commit as the code it describes.
+
+## What exists
+
+Commands: `list`, `dependents`, `order`, `build`, `upload`. Planned: `lint`,
+`port`, `migration`, version bumps.
+
+- `pixi run test`: the tests. They run the real `emforge` and the real
+  rattler-build render on the tiny recipes repo in `tests/data/repo`; nothing
+  is built or uploaded.
+- `pixi run emforge --config <path to a recipes repo>/emforge.toml <command>`:
+  try a command against a real recipes repo.
+
+## Layout
+
+- `emforge/config.py`: reads `emforge.toml` (channels, upload channel, variant
+  file, recipe dirs and their platforms). `tests/data/repo/emforge.toml` is the
+  example.
+- `emforge/render.py`: finds `recipe.yaml` files and renders each with
+  `rattler-build --render-only` (no solve, so it works on an empty channel).
+- `emforge/graph.py`: dependency graph by package name, dependents, build order.
+- `emforge/runner.py`: the only place with outside effects; implements `--dry-run`.
+- `emforge/cli.py`: the commands. Keep them thin.
+- `spike/`: throwaway experiments that informed the design; not part of the package.
+
+## Known limits
+
+- The graph uses package names from unsolved renders. Solved information (run
+  exports, which channel a dependency comes from) is not used yet; see
+  `spike/README.md`.
+- No render cache: every command renders all recipes (about 2 s for the old
+  repo's 720 recipes on one platform).

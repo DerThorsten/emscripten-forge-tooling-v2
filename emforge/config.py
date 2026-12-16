@@ -1,0 +1,41 @@
+"""The `emforge.toml` file of a recipes repo."""
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass
+class RecipeDir:
+    path: Path
+    # Target platforms the recipes are built for. Empty means "native":
+    # the recipes are built for the machine that runs the build.
+    platforms: list[str]
+
+
+@dataclass
+class Config:
+    root: Path
+    channels: list[str]  # in priority order, our own channel first
+    upload_channel: str
+    variant_config: Path
+    output_dir: Path
+    recipe_dirs: list[RecipeDir]
+    rattler_build: str
+
+
+def load(path: Path) -> Config:
+    path = Path(path).resolve()
+    if not path.is_file():
+        raise SystemExit(f"error: no config file at {path}; run emforge in a recipes repo or pass --config")
+    data = tomllib.loads(path.read_text())
+    root = path.parent
+    return Config(
+        root=root,
+        channels=data["channels"],
+        upload_channel=data["upload_channel"],
+        variant_config=root / data.get("variant_config", "variant.yaml"),
+        output_dir=root / data.get("output_dir", "output"),
+        recipe_dirs=[RecipeDir(root / d["path"], d.get("platforms", [])) for d in data["recipe_dirs"]],
+        rattler_build=data.get("rattler_build", "rattler-build"),
+    )

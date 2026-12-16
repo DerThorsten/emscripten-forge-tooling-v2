@@ -1,0 +1,9 @@
+channels = ["https://prefix.dev/emscripten-forge/does-not-exist", "conda-forge"]
+upload_channel = "test-channel"
+
+[[recipe_dirs]]
+path = "recipes/recipes_native"
+
+[[recipe_dirs]]
+path = "recipes/recipes_wasm"
+platforms = ["emscripten-wasm32", "emscripten-wasm64"]

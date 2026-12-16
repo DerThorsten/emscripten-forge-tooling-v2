@@ -1,0 +1,23 @@
+recipe:
+  name: libb-split
+  version: "2.0"
+
+outputs:
+  - staging:
+      name: libb-build
+    requirements:
+      host:
+        - liba
+    build:
+      script: echo build
+
+  - package:
+      name: libb
+    inherit: libb-build
+
+  - package:
+      name: libb-tests
+    inherit: libb-build
+    requirements:
+      run:
+        - ${{ pin_subpackage('libb', exact=True) }}

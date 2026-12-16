@@ -1,0 +1,10 @@
+package:
+  name: pkgc
+  version: "0.1"
+
+requirements:
+  host:
+    - libb
+    - zlib # not one of our packages: must not become a graph edge
+  run:
+    - liba
