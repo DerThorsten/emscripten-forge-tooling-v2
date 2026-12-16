@@ -129,12 +129,14 @@ def build(
         selected |= graph_dependents(graph, list(selected))
     ordered = build_order(graph, selected)
 
-    # A recipe is built once per platform, at the position of its first package.
+    # A recipe builds all its packages at once, once per platform: recipes are
+    # ordered so that each comes after everything any of its packages needs.
+    recipe_of = {output.name: output.recipe_dir for output in outputs}
     recipes = []
-    for name in ordered:
+    for recipe_dir in build_order(graph, selected, group=recipe_of):
         for output in outputs:
             key = (output.recipe_dir, output.build_for)
-            if output.name == name and key not in recipes:
+            if output.recipe_dir == recipe_dir and output.name in selected and key not in recipes:
                 recipes.append(key)
     for recipe_dir, build_for in recipes:
         runner.run(render_command(config, recipe_dir, build_for) + extra)

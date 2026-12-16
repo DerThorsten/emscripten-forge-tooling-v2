@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from emforge.graph import build_graph
+from emforge.graph import build_graph, build_order
 from emforge.render import KINDS, Output
 
 
@@ -23,3 +23,19 @@ def test_a_dependency_is_ours_only_on_the_platform_we_build_it_for():
     # The native tool uses conda-forge's python, the wasm extension ours; noarch fits everywhere.
     assert sorted(graph.edges) == [("helper", "other"), ("python", "ext"), ("tool", "ext")]
     assert graph.edges["python", "ext"]["kinds"] == {"host"}
+
+
+def test_a_recipe_comes_after_everything_any_of_its_packages_needs():
+    # One recipe ("mt") makes a package per compiler; by package name alone it
+    # would be built after the first compiler and before the second.
+    graph = build_graph(
+        [
+            output("cc32", "osx-arm64", None),
+            output("cc64", "osx-arm64", None),
+            output("mt32", "noarch", None, run=["cc32"]),
+            output("mt64", "noarch", None, run=["cc64"]),
+        ]
+    )
+    recipe_of = {"cc32": "cc32", "cc64": "cc64", "mt32": "mt", "mt64": "mt"}
+    assert build_order(graph, group=recipe_of) == ["cc32", "cc64", "mt"]
+    assert build_order(graph, ["mt32"], group=recipe_of) == ["mt"]

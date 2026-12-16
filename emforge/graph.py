@@ -53,19 +53,29 @@ def dependents(graph: nx.DiGraph, names: list[str]) -> set[str]:
     return set().union(*(nx.descendants(needs, name) for name in names))
 
 
-def build_order(graph: nx.DiGraph, names=None) -> list[str]:
+def build_order(graph: nx.DiGraph, names=None, group=None) -> list:
     """`names` (default: all) sorted so that every package comes after what it needs.
 
     Packages that only need each other for their tests or at runtime form
     cycles; those edges are dropped (tests first, then run) until none is left.
+
+    With `group` (package name -> group, e.g. its recipe folder) the result is
+    the groups of `names` instead: a recipe builds all its packages at once, so
+    it has to come after everything any of them needs.
     """
     names = set(graph if names is None else names)
     _check(graph, names)
+    group = group or {name: name for name in graph}
     for dropped in ((), ("test",), ("test", "run")):
-        edges = [(a, b) for a, b, kinds in graph.edges(data="kinds") if kinds - set(dropped)]
+        edges = [
+            (group[a], group[b])
+            for a, b, kinds in graph.edges(data="kinds")
+            if kinds - set(dropped) and group[a] != group[b]
+        ]
         ordered = nx.DiGraph(edges)
-        ordered.add_nodes_from(graph)
+        ordered.add_nodes_from(group[name] for name in graph)
         if nx.is_directed_acyclic_graph(ordered):
-            return [n for n in nx.lexicographical_topological_sort(ordered) if n in names]
+            wanted = {group[name] for name in names}
+            return [n for n in nx.lexicographical_topological_sort(ordered) if n in wanted]
     cycle = " -> ".join(a for a, _ in nx.find_cycle(ordered))
     raise SystemExit(f"error: build/host dependency cycle: {cycle}")
