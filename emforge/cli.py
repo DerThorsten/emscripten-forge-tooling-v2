@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
+import networkx as nx
 from cyclopts import App, Parameter
 
 from . import config as config_module
@@ -103,10 +104,11 @@ def build(
     since: str | None = None,
     with_dependents: bool = False,
     platform: str | None = None,
+    keep_going: bool = False,
     extra: Annotated[list[str], Parameter(name="--extra", allow_leading_hyphen=True)] = [],
     common: Common = Common(),
 ):
-    """Build packages in dependency order.
+    """Build packages in dependency order; exits with code 1 if a build failed.
 
     Parameters
     ----------
@@ -118,6 +120,9 @@ def build(
         Also build everything that needs the selected packages.
     platform
         Only build wasm recipes for this platform; `native` builds the native recipes only.
+    keep_going
+        After a failed build, still build the recipes that do not need it
+        (default: stop at the first failure).
     extra
         Extra argument passed to rattler-build; repeat for several.
     """
@@ -139,8 +144,25 @@ def build(
             key = (output.recipe_dir, output.build_for)
             if output.recipe_dir == recipe_dir and output.name in selected and key not in recipes:
                 recipes.append(key)
+    # After a failure (--keep-going) nothing that needs a failed package is
+    # built, for tests included. A failed wasm build only stops builds for
+    # the same platform; a failed native one (None) stops all.
+    failed, skipped, broken = [], [], {}
     for recipe_dir, build_for in recipes:
-        runner.run(render_command(config, recipe_dir, build_for) + extra)
+        names = {o.name for o in outputs if o.recipe_dir == recipe_dir}
+        where = f"{os.path.relpath(recipe_dir, config.root)} ({build_for or 'native'})"
+        if names & (broken.get(None, set()) | broken.get(build_for, set())):
+            skipped.append(where)
+            continue
+        try:
+            runner.run(render_command(config, recipe_dir, build_for) + extra)
+        except SystemExit as error:
+            if not keep_going:
+                raise
+            print(error, file=sys.stderr)
+            failed.append(where)
+            needs = set().union(names, *(nx.descendants(graph, name) for name in names))
+            broken.setdefault(build_for, set()).update(needs)
 
     _emit(
         common,
@@ -149,9 +171,15 @@ def build(
             # CI uses this to decide which machines are needed at all.
             "platforms": sorted({o.platform for o in outputs if o.name in ordered}),
             "commands": runner.recorded,
+            "failed": failed,
+            "skipped": skipped,
         },
-        [f"{'would run' if common.dry_run else 'ran'} {len(recipes)} recipe build(s) for: {' '.join(ordered) or 'nothing'}"],
+        [f"{'would run' if common.dry_run else 'ran'} {len(recipes)} recipe build(s) for: {' '.join(ordered) or 'nothing'}"]
+        + [f"failed: {where}" for where in failed]
+        + [f"not built, needs a failed package: {where}" for where in skipped],
     )
+    if failed:
+        raise SystemExit(1)
 
 
 @app.command(name="lint")

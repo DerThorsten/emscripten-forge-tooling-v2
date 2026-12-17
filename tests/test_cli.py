@@ -5,8 +5,10 @@ runs with --dry-run.
 """
 
 import json
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -83,6 +85,38 @@ def test_build_native_has_no_target_platform(repo):
     result = emforge(repo, "build", "mytool", "--dry-run")
     assert len(result["commands"]) == 1
     assert "--target-platform" not in result["commands"][0]
+
+
+def test_build_keep_going(repo, tmp_path, monkeypatch):
+    # a rattler-build that renders for real, "builds" nothing and fails for
+    # the recipe of libb on wasm32
+    real = shutil.which("rattler-build")
+    fake = tmp_path / "bin" / "rattler-build"
+    fake.parent.mkdir()
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "if '--render-only' in sys.argv:\n"
+        f"    os.execv({real!r}, sys.argv)\n"
+        "args = ' '.join(sys.argv)\n"
+        "sys.exit('folder-name-is-not' in args and 'emscripten-wasm32' in args)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    cmd = ["emforge", "build", "liba", "libb", "pkgc", "mytool", "--json", "--config", str(repo / "emforge.toml")]
+
+    # default: stop at the first failure
+    assert subprocess.run(cmd, capture_output=True, text=True).returncode != 0
+
+    run = subprocess.run([*cmd, "--keep-going"], capture_output=True, text=True)
+    assert run.returncode == 1
+    result = json.loads(run.stdout)
+    assert result["failed"] == ["recipes/recipes_wasm/group/nested/folder-name-is-not-the-package-name (emscripten-wasm32)"]
+    # pkgc needs libb: not built for wasm32, built for wasm64
+    assert result["skipped"] == ["recipes/recipes_wasm/pkgc (emscripten-wasm32)"]
+    built = [(Path(c[c.index("--recipe") + 1]).name, c[c.index("--target-platform") + 1] if "--target-platform" in c else None) for c in result["commands"]]
+    assert ("pkgc", "emscripten-wasm64") in built and ("pkgc", "emscripten-wasm32") not in built
+    assert ("mytool", None) in built
 
 
 def test_build_since(repo):
