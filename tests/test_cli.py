@@ -87,9 +87,9 @@ def test_build_native_has_no_target_platform(repo):
     assert "--target-platform" not in result["commands"][0]
 
 
-def test_build_keep_going(repo, tmp_path, monkeypatch):
-    # a rattler-build that renders for real, "builds" nothing and fails for
-    # the recipe of libb on wasm32
+def fake_rattler_build(tmp_path, monkeypatch):
+    """A rattler-build that renders for real, "builds" nothing and fails for
+    the recipe of libb on wasm32."""
     real = shutil.which("rattler-build")
     fake = tmp_path / "bin" / "rattler-build"
     fake.parent.mkdir()
@@ -103,6 +103,10 @@ def test_build_keep_going(repo, tmp_path, monkeypatch):
     )
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_build_keep_going(repo, tmp_path, monkeypatch):
+    fake_rattler_build(tmp_path, monkeypatch)
     cmd = ["emforge", "build", "liba", "libb", "pkgc", "mytool", "--json", "--config", str(repo / "emforge.toml")]
 
     # default: stop at the first failure
@@ -117,6 +121,25 @@ def test_build_keep_going(repo, tmp_path, monkeypatch):
     built = [(Path(c[c.index("--recipe") + 1]).name, c[c.index("--target-platform") + 1] if "--target-platform" in c else None) for c in result["commands"]]
     assert ("pkgc", "emscripten-wasm64") in built and ("pkgc", "emscripten-wasm32") not in built
     assert ("mytool", None) in built
+
+
+def test_build_fetches_the_variants_already_on_the_channel(repo, tmp_path, monkeypatch):
+    fake_rattler_build(tmp_path, monkeypatch)
+    # our channel has libb for wasm64, but not libb-tests of the same recipe
+    libb = next(o for o in emforge(repo, "list", "--platform", "emscripten-wasm64") if o["name"] == "libb")
+    name = f"libb-{libb['version']}-{libb['build_string']}.conda"
+    channel = tmp_path / "channel" / "emscripten-wasm64"
+    channel.mkdir(parents=True)
+    (channel / name).write_text("libb")
+    (channel / "repodata.json").write_text(json.dumps({"packages.conda": {name: {}}}))
+    config = repo / "emforge.toml"
+    config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", (tmp_path / "channel").as_uri()))
+
+    emforge(repo, "build", "libb", "--platform", "emscripten-wasm64")
+    assert (repo / "output/emscripten-wasm64" / name).read_text() == "libb"
+    # liba: nothing of it is on the channel, nothing to fetch
+    result = emforge(repo, "build", "liba", "--platform", "emscripten-wasm64", "--dry-run")
+    assert [c[0] for c in result["commands"]] == ["rattler-build"]
 
 
 def test_build_since(repo):

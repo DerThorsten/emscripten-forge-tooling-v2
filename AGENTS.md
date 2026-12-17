@@ -52,6 +52,16 @@ Commands: `list`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, 
 - `build` stops at the first failed recipe (what a merge should do). With
   `--keep-going` it still builds every recipe that does not need a failed
   package and exits with code 1 at the end (for pushes to a branch).
+- `build`, before each recipe: if our channel (the first in `channels`)
+  already has some of the recipe's packages but not all, those are copied
+  into the output folder. Otherwise the output folder, first channel of a
+  build with strict priority, would have the package in the newly built
+  variants only and hide the others. `upload` therefore skips what the
+  channel already has.
+- `build` does not pass `--skip-existing` on its own; the workflows do, with
+  `--extra=--skip-existing=all`.
+- rattler-build runs with `RATTLER_BUILD_LOG_STYLE=plain` (no boxes around
+  the log) unless that variable is set.
 - `pixi run test`: the tests. They run the real `emforge` and the real
   rattler-build render on the tiny recipes repo in `tests/data/repo`; nothing
   is built or uploaded.

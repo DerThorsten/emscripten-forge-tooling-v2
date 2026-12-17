@@ -6,9 +6,11 @@ instead of executed, so all logic before it still runs for real. Tests use the
 same recorder.
 """
 
+import os
 import shlex
 import subprocess
 import sys
+import urllib.request
 
 
 class Runner:
@@ -20,6 +22,15 @@ class Runner:
         """Run a command that only reads. Always executed, returns stdout."""
         return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout
 
+    def download(self, url: str, path) -> None:
+        """Save `url` as the file `path`. Skipped in dry-run."""
+        self.recorded.append(["download", url, str(path)])
+        if self.dry_run:
+            print("dry-run: download", url, file=sys.stderr)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        urllib.request.urlretrieve(url, path)
+
     def run(self, cmd: list[str], cwd=None) -> None:
         """Run a command that changes something. Skipped in dry-run."""
         cmd = [str(c) for c in cmd]
@@ -27,6 +38,9 @@ class Runner:
         if self.dry_run:
             print("dry-run:", shlex.join(cmd), file=sys.stderr)
             return
-        code = subprocess.run(cmd, cwd=cwd).returncode
+        # rattler-build: log lines without boxes and colours, easy to grep and
+        # short for an agent to read (set the variable yourself for another style)
+        env = {"RATTLER_BUILD_LOG_STYLE": "plain"} | os.environ
+        code = subprocess.run(cmd, cwd=cwd, env=env).returncode
         if code != 0:
             raise SystemExit(f"error: command failed with exit code {code}: {shlex.join(cmd)}")
