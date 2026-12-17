@@ -287,8 +287,9 @@ def upload(*subdirs: str, attestation: bool = False, common: Common = Common()):
     """
     config = config_module.load(common.config)
     runner = Runner(common.dry_run)
-    packages = sorted(config.output_dir.glob("*/*.conda")) + sorted(config.output_dir.glob("*/*.tar.bz2"))
-    # (output/broken: where rattler-build moves a package whose test failed)
+    # (only .conda: output/src_cache holds downloaded sources named *.tar.bz2.
+    # output/broken: where rattler-build moves a package whose test failed)
+    packages = sorted(config.output_dir.glob("*/*.conda"))
     packages = [p for p in packages if p.parent.name != "broken" and (not subdirs or p.parent.name in subdirs)]
     for package in packages:
         cmd = [config.rattler_build, "upload", "prefix", "--channel", config.upload_channel]

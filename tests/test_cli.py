@@ -130,6 +130,9 @@ def test_upload_dry_run(repo):
     # a package whose test failed is never uploaded
     (repo / "output" / "broken").mkdir()
     (repo / "output" / "broken" / "libb-1.0-h_0.conda").write_text("")
+    # a downloaded source is not a package
+    (repo / "output" / "src_cache").mkdir()
+    (repo / "output" / "src_cache" / "abc_expat-2.6.4.tar.bz2").write_text("")
     result = emforge(repo, "upload", "--dry-run")
     assert result == {"channel": "test-channel", "packages": [str(package)]}
     assert emforge(repo, "upload", "osx-arm64", "--dry-run")["packages"] == []
