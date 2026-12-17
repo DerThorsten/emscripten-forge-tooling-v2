@@ -46,7 +46,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `dependents`, `order`, `build`, `upload`, `delete`, `lint`, `port add`,
+Commands: `list`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, `lint`, `port add`,
 `port status`, `port update`. Planned: `migration`, version bumps.
 
 - `pixi run test`: the tests. They run the real `emforge` and the real
@@ -67,7 +67,8 @@ Commands: `list`, `dependents`, `order`, `build`, `upload`, `delete`, `lint`, `p
   later merges old-repo changes into them (3-way per file, local changes are
   kept). State is `ported.json` in the recipes repo. It only changes files in
   the working tree; it does not commit or open pull requests.
-- `emforge/lint.py`: rules checked on the rendered recipes, and on built packages.
+- `emforge/lint.py`: rules checked on the rendered recipes.
+- `emforge/verify.py`: rules checked on built packages.
 - `emforge/prefix.py`: deletes a package file from the prefix.dev channel, with
   an API key or the trusted-publishing identity of the GitHub workflow. The
   only GitHub-specific code.
@@ -80,9 +81,10 @@ Commands: `list`, `dependents`, `order`, `build`, `upload`, `delete`, `lint`, `p
 - Several recipes may produce the same package name in different versions
   (python 3.14 and 3.15). The graph has one node per name, so `dependents` and
   `build` treat all versions of a name together.
-- `lint` has two rules on recipes (`duplicate-package`, `noarch-in-wasm`).
-  `lint --packages` checks the built packages in the output folder instead
-  (`abi-pin`, `abi-flavor`, `abi-version`, `python-abi`,
+- `lint` works on recipes, before a build; it has two rules
+  (`duplicate-package`, `noarch-in-wasm`).
+- `verify` works on the built packages in the output folder, after the build
+  and before the upload (`abi-pin`, `abi-flavor`, `abi-version`, `python-abi`,
   `python-build-string`): it reads each `.conda` with the standard library
   (zstd: Python >= 3.14). A package counts as a Python package when it
   installs into `lib/pythonX.Y/site-packages`. It cannot see inside the

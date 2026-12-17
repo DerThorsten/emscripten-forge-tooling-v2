@@ -1,12 +1,12 @@
-"""The checks on built packages: build string and dependencies must say what
-a package was built against (emscripten ABI and flavor, Python version)."""
+"""`emforge verify`: build string and dependencies of a built package must say
+what it was built against (emscripten ABI and flavor, Python version)."""
 
 import io
 import json
 import tarfile
 import zipfile
 
-from emforge.lint import lint_packages, read_package
+from emforge.verify import read_package, verify
 
 ABI = "emscripten-abi ==7.0.5 nothreads_*"
 PY314 = "python_abi 3.14.* *_cp314"
@@ -18,7 +18,7 @@ def package(name="foo", build="h123_0", subdir="emscripten-wasm32", depends=(), 
 
 
 def rules(*packages):
-    return sorted({p["rule"] for p in lint_packages({f"{p['subdir']}/{p['name']}-{p['build']}.conda": p for p in packages})})
+    return sorted({p["rule"] for p in verify({f"{p['subdir']}/{p['name']}-{p['build']}.conda": p for p in packages})})
 
 
 def test_good_packages_pass():
