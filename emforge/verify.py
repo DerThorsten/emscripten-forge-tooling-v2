@@ -80,8 +80,11 @@ def verify(packages: dict[str, dict]) -> list[dict]:
                 problem("python-abi", file, f"installs into lib/python{version} but does not depend on `python_abi {version}.* *_{tag}`")
             if version not in named:
                 problem("python-build-string", file, f"installs into lib/python{version} but its build string {build} does not name that Python")
+        # (a package tied to a Python without installing into it, like a
+        # runtime that links libpython, says so with a dependency or constraint)
+        tied = {d.split()[0] for d in package.get("depends", []) + package.get("constrains", [])}
         for version in sorted(named - installed_for):
-            if not any(f.startswith(f"lib/python{version}/") for f in files) and not name.startswith(("python", "libpython")):
+            if not tied & {"python", "python_abi", "libpython-static"} and not name.startswith(("python", "libpython")):
                 problem(
                     "python-build-string",
                     file,

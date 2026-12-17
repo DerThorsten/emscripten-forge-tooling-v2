@@ -29,6 +29,8 @@ def test_good_packages_pass():
         package("headers", files=["include/foo.h"]),
         package("python-ssl", "h_1_9_cp314", depends=[ABI, "python ==3.14.3 *_9_cp314"], files=["lib/python3.14/lib-dynload/_ssl.so"]),
         package("tool", subdir="noarch", files=["bin/tool"]),
+        # links libpython, installs nothing into it
+        package("runtime", "py314h1_0", depends=[ABI, PY314], files=["lib_js/runtime.wasm"]),
         package("emscripten-abi", "nothreads_2", subdir="noarch"),
         package("emscripten-abi", "pthreads_2", subdir="noarch", track_features="emscripten-abi-p-0"),
     ) == []
