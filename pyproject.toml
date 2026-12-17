@@ -2,7 +2,7 @@
 name = "emforge"
 version = "0.1.0"
 description = "Tooling for emscripten-forge"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 dependencies = ["cyclopts>=5", "networkx>=3"]
 
 [project.scripts]

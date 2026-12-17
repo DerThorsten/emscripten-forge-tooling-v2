@@ -11,7 +11,7 @@ from cyclopts import App, Parameter
 
 from . import config as config_module
 from . import port
-from .lint import lint
+from .lint import lint, lint_packages, read_package
 from .graph import build_graph, build_order, dependents as graph_dependents
 from .render import Output, render_all, render_command
 from .runner import Runner
@@ -154,8 +154,23 @@ def build(
 
 
 @app.command(name="lint")
-def lint_(*, platform: str | None = None, common: Common = Common()):
-    """Check all recipes against the repo rules; exits with code 1 if a rule is broken."""
+def lint_(*, platform: str | None = None, packages: bool = False, common: Common = Common()):
+    """Check all recipes against the repo rules; exits with code 1 if a rule is broken.
+
+    Parameters
+    ----------
+    packages
+        Check the built packages in the output folder instead of the recipes:
+        do build string and dependencies say what a package was built against
+        (emscripten ABI and flavor, Python version)? Run it before `upload`.
+    """
+    if packages:
+        config = config_module.load(common.config)
+        files = [p for p in sorted(config.output_dir.glob("*/*.conda")) if p.parent.name != "broken"]
+        problems = lint_packages({f"{p.parent.name}/{p.name}": read_package(p) for p in files})
+        lines = [f"{p['package']}: [{p['rule']}] {p['message']}" for p in problems]
+        _emit(common, problems, lines or [f"no problems found in {len(files)} package(s)"])
+        raise SystemExit(1 if problems else 0)
     config, outputs, _ = _load(common, platform)
     problems = lint(config, outputs)
     lines = [f"{os.path.relpath(p['recipe_dir'], config.root)}: [{p['rule']}] {p['message']}" for p in problems]
