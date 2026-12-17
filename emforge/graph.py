@@ -16,6 +16,8 @@ def _fits(producer: Output, consumer: Output, kind: str) -> bool:
     """Can `producer` be what `consumer` installs for a requirement of `kind`?"""
     if producer.platform == "noarch" or kind == "test":  # tests install for both platforms
         return True
+    if kind == "run" and consumer.platform == "noarch":  # installed on any platform
+        return True
     native = kind == "build" or consumer.build_for is None
     return (producer.build_for is None) == native
 
@@ -57,7 +59,9 @@ def build_order(graph: nx.DiGraph, names=None, group=None) -> list:
     """`names` (default: all) sorted so that every package comes after what it needs.
 
     Packages that only need each other for their tests or at runtime form
-    cycles; those edges are dropped (tests first, then run) until none is left.
+    cycles. Each cycle is cut at its weakest edge (needed for tests only,
+    else at runtime only); every other edge is kept, so a package is still
+    built after what its tests need wherever that is possible.
 
     With `group` (package name -> group, e.g. its recipe folder) the result is
     the groups of `names` instead: a recipe builds all its packages at once, so
@@ -66,16 +70,19 @@ def build_order(graph: nx.DiGraph, names=None, group=None) -> list:
     names = set(graph if names is None else names)
     _check(graph, names)
     group = group or {name: name for name in graph}
-    for dropped in ((), ("test",), ("test", "run")):
-        edges = [
-            (group[a], group[b])
-            for a, b, kinds in graph.edges(data="kinds")
-            if kinds - set(dropped) and group[a] != group[b]
-        ]
-        ordered = nx.DiGraph(edges)
-        ordered.add_nodes_from(group[name] for name in graph)
-        if nx.is_directed_acyclic_graph(ordered):
-            wanted = {group[name] for name in names}
-            return [n for n in nx.lexicographical_topological_sort(ordered) if n in wanted]
-    cycle = " -> ".join(a for a, _ in nx.find_cycle(ordered))
-    raise SystemExit(f"error: build/host dependency cycle: {cycle}")
+    ordered = nx.DiGraph()
+    ordered.add_nodes_from(group[name] for name in graph)
+    for a, b, kinds in graph.edges(data="kinds"):
+        if group[a] != group[b]:
+            # 0: tests only, 1: at runtime, 2: to build
+            strength = 2 if kinds & {"build", "host"} else 1 if "run" in kinds else 0
+            strength = max(strength, ordered.get_edge_data(group[a], group[b], {}).get("strength", 0))
+            ordered.add_edge(group[a], group[b], strength=strength)
+    while not nx.is_directed_acyclic_graph(ordered):
+        cycle = nx.find_cycle(ordered)
+        a, b = min(cycle, key=lambda edge: ordered.edges[edge]["strength"])
+        if ordered.edges[a, b]["strength"] == 2:
+            raise SystemExit(f"error: build/host dependency cycle: {' -> '.join(str(a) for a, _ in cycle)}")
+        ordered.remove_edge(a, b)
+    wanted = {group[name] for name in names}
+    return [n for n in nx.lexicographical_topological_sort(ordered) if n in wanted]

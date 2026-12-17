@@ -25,6 +25,20 @@ def test_a_dependency_is_ours_only_on_the_platform_we_build_it_for():
     assert graph.edges["python", "ext"]["kinds"] == {"host"}
 
 
+def test_a_cycle_is_cut_at_its_weakest_edge_only():
+    # runtime and its tester need each other (a cycle through a test); "app"
+    # is tested with the tester too and must still come after it and the runtime
+    wasm = "emscripten-wasm32"
+    graph = build_graph(
+        [
+            output("app", "noarch", wasm, test=["tester"]),
+            output("runtime", wasm, wasm, test=["tester"]),
+            output("tester", "noarch", None, run=["runtime"]),
+        ]
+    )
+    assert build_order(graph) == ["runtime", "tester", "app"]
+
+
 def test_a_recipe_comes_after_everything_any_of_its_packages_needs():
     # One recipe ("mt") makes a package per compiler; by package name alone it
     # would be built after the first compiler and before the second.
