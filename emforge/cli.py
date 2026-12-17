@@ -270,7 +270,8 @@ def upload(*subdirs: str, attestation: bool = False, common: Common = Common()):
     config = config_module.load(common.config)
     runner = Runner(common.dry_run)
     packages = sorted(config.output_dir.glob("*/*.conda")) + sorted(config.output_dir.glob("*/*.tar.bz2"))
-    packages = [p for p in packages if not subdirs or p.parent.name in subdirs]
+    # (output/broken: where rattler-build moves a package whose test failed)
+    packages = [p for p in packages if p.parent.name != "broken" and (not subdirs or p.parent.name in subdirs)]
     for package in packages:
         cmd = [config.rattler_build, "upload", "prefix", "--channel", config.upload_channel]
         runner.run(cmd + (["--generate-attestation"] if attestation else []) + [str(package)])
