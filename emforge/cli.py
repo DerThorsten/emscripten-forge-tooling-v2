@@ -3,7 +3,6 @@
 import json as jsonlib
 import os
 import sys
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -16,7 +15,7 @@ from . import port
 from .lint import lint
 from .graph import build_graph, build_order, dependents as graph_dependents
 from .render import Output, render_all, render_command
-from .runner import Runner
+from .runner import Runner, open_url
 from .verify import read_package, verify
 
 app = App(name="emforge", help="Tooling for emscripten-forge. Run it inside a recipes repo.")
@@ -114,7 +113,7 @@ def _fetch_built_variants(config, runner: Runner, outputs: list[Output], on_chan
     for output in outputs:
         if output.platform not in on_channel:
             try:
-                with urllib.request.urlopen(f"{config.channels[0]}/{output.platform}/repodata.json") as response:
+                with open_url(f"{config.channels[0]}/{output.platform}/repodata.json") as response:
                     on_channel[output.platform] = set(jsonlib.load(response).get("packages.conda", {}))
             except (OSError, ValueError):  # no such channel or platform (yet), or a channel name
                 on_channel[output.platform] = set()

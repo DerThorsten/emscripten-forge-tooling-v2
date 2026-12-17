@@ -13,6 +13,11 @@ import sys
 import urllib.request
 
 
+def open_url(url: str):
+    # (prefix.dev answers 403 to Python's default User-Agent)
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "emforge"}))
+
+
 class Runner:
     def __init__(self, dry_run: bool = False):
         self.dry_run = dry_run
@@ -29,7 +34,8 @@ class Runner:
             print("dry-run: download", url, file=sys.stderr)
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        urllib.request.urlretrieve(url, path)
+        with open_url(url) as response:
+            path.write_bytes(response.read())
 
     def run(self, cmd: list[str], cwd=None) -> None:
         """Run a command that changes something. Skipped in dry-run."""
