@@ -98,7 +98,7 @@ def _changed_names(config, runner: Runner, outputs: list[Output], since: str) ->
     return sorted({o.name for o in outputs if any(f.is_relative_to(o.recipe_dir) for f in changed)})
 
 
-def _fetch_built_variants(config, runner: Runner, outputs: list[Output], on_channel: dict) -> None:
+def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None:
     """Copy the packages of a recipe that are already on our channel into the output folder.
 
     Only when the channel has some of them and not all: then the build skips
@@ -107,19 +107,18 @@ def _fetch_built_variants(config, runner: Runner, outputs: list[Output], on_chan
     there in some variants only hides the other variants on our channel from
     everything built later (seen: libxml2 with threads built, libarchive
     without threads then found no libxml2).
-    `on_channel` caches the file names on the channel per platform.
+    The channel is asked for each file, not for its index: prefix.dev writes
+    the index up to 30 minutes after an upload (seen: libflang-rt without
+    threads was uploaded, not yet in `repodata.json`, and so not fetched).
     """
     present = []
     for output in outputs:
-        if output.platform not in on_channel:
-            try:
-                with open_url(f"{config.channels[0]}/{output.platform}/repodata.json") as response:
-                    on_channel[output.platform] = set(jsonlib.load(response).get("packages.conda", {}))
-            except (OSError, ValueError):  # no such channel or platform (yet), or a channel name
-                on_channel[output.platform] = set()
         name = f"{output.name}-{output.version}-{output.build_string}.conda"
-        if name in on_channel[output.platform]:
-            present.append((output.platform, name))
+        try:
+            open_url(f"{config.channels[0]}/{output.platform}/{name}").close()
+        except (OSError, ValueError):  # not there, or the channel is only a name
+            continue
+        present.append((output.platform, name))
     if len(present) == len(outputs):
         return
     for platform, name in present:
@@ -180,14 +179,14 @@ def build(
     # After a failure (--keep-going) nothing that needs a failed package is
     # built, for tests included. A failed wasm build only stops builds for
     # the same platform; a failed native one (None) stops all.
-    failed, skipped, broken, on_channel = [], [], {}, {}
+    failed, skipped, broken = [], [], {}
     for recipe_dir, build_for in recipes:
         names = {o.name for o in outputs if o.recipe_dir == recipe_dir}
         where = f"{os.path.relpath(recipe_dir, config.root)} ({build_for or 'native'})"
         if names & (broken.get(None, set()) | broken.get(build_for, set())):
             skipped.append(where)
             continue
-        _fetch_built_variants(config, runner, [o for o in outputs if (o.recipe_dir, o.build_for) == (recipe_dir, build_for)], on_channel)
+        _fetch_built_variants(config, runner, [o for o in outputs if (o.recipe_dir, o.build_for) == (recipe_dir, build_for)])
         try:
             runner.run(render_command(config, recipe_dir, build_for) + extra)
         except SystemExit as error:

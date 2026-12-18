@@ -130,8 +130,7 @@ def test_build_fetches_the_variants_already_on_the_channel(repo, tmp_path, monke
     name = f"libb-{libb['version']}-{libb['build_string']}.conda"
     channel = tmp_path / "channel" / "emscripten-wasm64"
     channel.mkdir(parents=True)
-    (channel / name).write_text("libb")
-    (channel / "repodata.json").write_text(json.dumps({"packages.conda": {name: {}}}))
+    (channel / name).write_text("libb")  # and no index: it is written later than the file
     config = repo / "emforge.toml"
     config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", (tmp_path / "channel").as_uri()))
 
