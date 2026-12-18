@@ -22,7 +22,10 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 - Do not reimplement what rattler-build / py-rattler already do (rendering,
   variants, run exports, solving). Call them.
 - A recipe is identified by its rendered package name, never by its folder name.
-  Recipes may be nested at any depth.
+  Recipes may be nested at any depth. Where a command takes package names
+  (`list`, `build`, `order`, `dependents`) it also takes folders: a folder
+  stands for the packages of every recipe in it. It is turned into package
+  names first; nothing after that knows about folders.
 - The dependency graph is built from rendered and solved recipes, with the same
   channel order as the build. Never from parsing raw `recipe.yaml`.
 - The channel and the variant file are config values passed in, never hardcoded.

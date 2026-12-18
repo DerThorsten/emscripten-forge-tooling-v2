@@ -46,17 +46,19 @@ def _emit(common: Common, data, lines) -> None:
 
 
 @app.command(name="list")
-def list_(*, platform: str | None = None, common: Common = Common()):
+def list_(*names: str, platform: str | None = None, common: Common = Common()):
     """List every package the recipes produce.
 
     Parameters
     ----------
+    names
+        Only these packages: package names, or folders with recipes.
     platform
         Of the wasm packages, list only those for this platform, e.g.
         emscripten-wasm32 (default: wasm32 and wasm64). The native packages
         (compilers and tools) are always listed.
     """
-    outputs = api.list_packages(platform, config=common.config)
+    outputs = api.list_packages(*names, platform=platform, config=common.config)
     root = common.config.resolve().parent
     _emit(
         common,
@@ -70,6 +72,7 @@ def dependents(*names: str, platform: str | None = None, common: Common = Common
     """List every package that directly or indirectly needs NAMES, in build order.
 
     This is the set to rebuild after NAMES changed in an incompatible way.
+    A name is a package name or a folder with recipes.
     """
     ordered = api.dependents(*names, platform=platform, config=common.config)
     _emit(common, ordered, ordered)
@@ -77,7 +80,10 @@ def dependents(*names: str, platform: str | None = None, common: Common = Common
 
 @app.command
 def order(*names: str, platform: str | None = None, common: Common = Common()):
-    """Print NAMES (default: all packages) in the order they have to be built."""
+    """Print NAMES (default: all packages) in the order they have to be built.
+
+    A name is a package name or a folder with recipes.
+    """
     ordered = api.order(*names, platform=platform, config=common.config)
     _emit(common, ordered, ordered)
 
@@ -97,7 +103,8 @@ def build(
     Parameters
     ----------
     names
-        Packages to build.
+        Packages to build: package names, or folders with recipes (every
+        recipe in the folder), e.g. recipes/recipes_wasm/numpy.
     since
         Also build every package whose recipe changed between this git ref and HEAD.
     with_dependents

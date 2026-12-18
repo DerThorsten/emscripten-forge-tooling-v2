@@ -36,26 +36,57 @@ def _load(config, platform: str | None):
     return config, outputs, build_graph(outputs)
 
 
-def list_packages(platform: str | None = None, *, config=CONFIG) -> list[dict]:
+def _package_names(config, outputs: list[Output], names) -> list[str]:
+    """Package names for `names`, each a package name or a folder with recipes.
+
+    A folder (relative to the current folder or to the repo) stands for the
+    packages of every recipe in it. A package name wins over a folder of the
+    same name, unless it is written as a path (`./numpy`, `recipes/.../numpy`).
+    """
+    known = {o.name for o in outputs}
+    result = []
+    for name in names:
+        folders = [f.resolve() for f in (Path(name), config.root / name) if f.is_dir()]
+        if not folders or (name in known and os.sep not in name):
+            result.append(name)  # (an unknown name is reported by the graph)
+            continue
+        found = sorted({o.name for o in outputs if o.recipe_dir.resolve().is_relative_to(folders[0])})
+        if not found:
+            raise Error(f"error: no recipe in {name}; run `emforge list` to see all packages and their folders")
+        result += found
+    return result
+
+
+def list_packages(*names: str, platform: str | None = None, config=CONFIG) -> list[dict]:
     """Every package the recipes produce, one entry per package, variant and platform.
 
+    `names`: only these packages (package names, or folders with recipes).
     `platform`: of the wasm packages, only those for this platform; the native
     packages are always included. `native`: only the native ones.
     """
-    _, outputs, _ = _load(config, platform)
+    config, outputs, graph = _load(config, platform)
+    if names:
+        wanted = set(build_order(graph, _package_names(config, outputs, names)))  # (fails on an unknown name)
+        outputs = [o for o in outputs if o.name in wanted]
     return [o.to_json() for o in sorted(outputs, key=lambda o: (o.name, o.platform, o.build_string))]
 
 
 def dependents(*names: str, platform: str | None = None, config=CONFIG) -> list[str]:
-    """Every package that directly or indirectly needs `names`, in build order."""
-    _, _, graph = _load(config, platform)
-    return build_order(graph, graph_dependents(graph, list(names)))
+    """Every package that directly or indirectly needs `names`, in build order.
+
+    A name is a package name or a folder with recipes.
+    """
+    config, outputs, graph = _load(config, platform)
+    return build_order(graph, graph_dependents(graph, _package_names(config, outputs, names)))
 
 
 def order(*names: str, platform: str | None = None, config=CONFIG) -> list[str]:
-    """`names` (default: all packages) in the order they have to be built."""
-    _, _, graph = _load(config, platform)
-    return build_order(graph, names or None)
+    """`names` (default: all packages) in the order they have to be built.
+
+    A name is a package name or a folder with recipes.
+    """
+    config, outputs, graph = _load(config, platform)
+    return build_order(graph, _package_names(config, outputs, names) or None)
 
 
 def _changed_names(config, runner: Runner, outputs: list[Output], since: str) -> list[str]:
@@ -118,7 +149,7 @@ def build(
 ) -> dict:
     """Build packages in dependency order.
 
-    `since`: also every package whose recipe changed between this git ref and
+    `names`: package names, or folders with recipes. `since`: also every package whose recipe changed between this git ref and
     HEAD. `with_dependents`: also everything that needs the selected packages.
     `extra`: more arguments for rattler-build.
     The result has one entry per recipe build in `builds`: its `status`
@@ -130,7 +161,7 @@ def build(
     """
     config, outputs, graph = _load(config, platform)
     runner = Runner(dry_run)
-    selected = set(names)
+    selected = set(_package_names(config, outputs, names))
     if since:
         selected |= set(_changed_names(config, runner, outputs, since))
     if with_dependents:
