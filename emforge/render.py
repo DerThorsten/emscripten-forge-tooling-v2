@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from . import Error
 from .config import Config
 
 # Requirement kinds, in the order they are needed during a build.
@@ -106,7 +107,7 @@ def render_all(config: Config, platform: str | None = None) -> tuple[list[Output
     """
     jobs = [(d, p) for d, p in find_recipes(config) if platform in (None, p) or p is None]
     if platform not in (None, "native") and not any(p == platform for _, p in jobs):
-        raise SystemExit(f"error: no recipe folder in emforge.toml is built for platform {platform}")
+        raise Error(f"error: no recipe folder in emforge.toml is built for platform {platform}")
 
     def job(args):
         try:

@@ -5,7 +5,7 @@ from pathlib import Path
 from emforge.cli import app
 
 project = "emforge"
-extensions = ["myst_parser"]
+extensions = ["myst_parser", "sphinx.ext.autodoc"]
 html_theme = "furo"
 html_title = "emforge"
 exclude_patterns = ["_build"]

@@ -4,6 +4,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import Error
+
 
 @dataclass
 class RecipeDir:
@@ -38,7 +40,7 @@ class Config:
 def load(path: Path) -> Config:
     path = Path(path).resolve()
     if not path.is_file():
-        raise SystemExit(f"error: no config file at {path}; run emforge in a recipes repo or pass --config")
+        raise Error(f"error: no config file at {path}; run emforge in a recipes repo or pass --config")
     data = tomllib.loads(path.read_text())
     root = path.parent
     port = data.get("port")

@@ -12,6 +12,8 @@ import subprocess
 import sys
 import urllib.request
 
+from . import Error
+
 
 def open_url(url: str):
     # (prefix.dev answers 403 to Python's default User-Agent)
@@ -49,4 +51,4 @@ class Runner:
         env = {"RATTLER_BUILD_LOG_STYLE": "plain"} | os.environ
         code = subprocess.run(cmd, cwd=cwd, env=env).returncode
         if code != 0:
-            raise SystemExit(f"error: command failed with exit code {code}: {shlex.join(cmd)}")
+            raise Error(f"error: command failed with exit code {code}: {shlex.join(cmd)}")

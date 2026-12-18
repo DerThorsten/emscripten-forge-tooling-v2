@@ -8,4 +8,5 @@ repository.
 :maxdepth: 2
 
 commands
+api
 ```

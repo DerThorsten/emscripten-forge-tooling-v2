@@ -9,6 +9,7 @@ solver would pick ours over a package of the same name from conda-forge. The
 
 import networkx as nx
 
+from . import Error
 from .render import KINDS, Output
 
 
@@ -40,7 +41,7 @@ def build_graph(outputs: list[Output]) -> nx.DiGraph:
 def _check(graph: nx.DiGraph, names) -> None:
     unknown = sorted(set(names) - set(graph))
     if unknown:
-        raise SystemExit(f"error: unknown package(s): {', '.join(unknown)}; run `emforge list` to see all packages")
+        raise Error(f"error: unknown package(s): {', '.join(unknown)}; run `emforge list` to see all packages")
 
 
 def dependents(graph: nx.DiGraph, names: list[str]) -> set[str]:
@@ -82,7 +83,7 @@ def build_order(graph: nx.DiGraph, names=None, group=None) -> list:
         cycle = nx.find_cycle(ordered)
         a, b = min(cycle, key=lambda edge: ordered.edges[edge]["strength"])
         if ordered.edges[a, b]["strength"] == 2:
-            raise SystemExit(f"error: build/host dependency cycle: {' -> '.join(str(a) for a, _ in cycle)}")
+            raise Error(f"error: build/host dependency cycle: {' -> '.join(str(a) for a, _ in cycle)}")
         ordered.remove_edge(a, b)
     wanted = {group[name] for name in names}
     return [n for n in nx.lexicographical_topological_sort(ordered) if n in wanted]

@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import Error
 from .config import Config
 
 PORTED = "ported.json"
@@ -18,7 +19,7 @@ PORTED = "ported.json"
 
 def _config(config: Config):
     if config.port is None:
-        raise SystemExit("error: no [port] section in emforge.toml; add source, ref and paths of the old repo")
+        raise Error("error: no [port] section in emforge.toml; add source, ref and paths of the old repo")
     return config.port
 
 
@@ -66,11 +67,11 @@ def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:
     dest = (dest or source).strip("/")
     ported = load(config)
     if dest in ported or (config.root / dest).exists():
-        raise SystemExit(f"error: {dest} already exists; use `emforge port update {dest}`")
+        raise Error(f"error: {dest} already exists; use `emforge port update {dest}`")
     commit = _head(config)
     files = _files(config, commit, source)
     if "recipe.yaml" not in files:
-        raise SystemExit(f"error: no recipe.yaml in {source} at {_config(config).ref}; see `emforge port status`")
+        raise Error(f"error: no recipe.yaml in {source} at {_config(config).ref}; see `emforge port status`")
     if not dry_run:
         for rel, executable in files.items():
             _write(config.root / dest / rel, _show(config, commit, f"{source}/{rel}"), executable)
@@ -110,7 +111,7 @@ def update(config: Config, dest: str, dry_run: bool) -> dict:
     """Merge what changed in the old repo since the last port into `dest`."""
     ported = load(config)
     if dest not in ported:
-        raise SystemExit(f"error: {dest} is not a ported recipe; see `emforge port status`")
+        raise Error(f"error: {dest} is not a ported recipe; see `emforge port status`")
     source, base_commit = ported[dest]["source"], ported[dest]["commit"]
     head = _head(config)
     base_files, new_files = _files(config, base_commit, source), _files(config, head, source)

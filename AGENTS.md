@@ -37,6 +37,8 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
   so every change is testable before it is merged.
 - Exit code 0 means success; error messages name the next command to run.
 - `emforge --help` is the reference. Do not document commands by hand elsewhere.
+- Every command is a function in `emforge/api.py` first; the command only
+  calls it. A new command starts there.
 
 ## Working here
 
@@ -92,7 +94,11 @@ Commands: `list`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, 
   an API key or the trusted-publishing identity of the GitHub workflow. The
   only GitHub-specific code.
 - `emforge/runner.py`: the only place with outside effects; implements `--dry-run`.
-- `emforge/cli.py`: the commands. Keep them thin.
+- `emforge/api.py`: the Python API, one function per command (also importable
+  as `emforge.<name>`). Takes the config path, returns plain data (what
+  `--json` prints), raises `emforge.Error`. All command logic is here.
+- `emforge/cli.py`: the commands. Each parses its arguments, calls the
+  function in `api.py`, prints the result and sets the exit code. No logic.
 - `spike/`: throwaway experiments that informed the design; not part of the package.
 
 ## Known limits

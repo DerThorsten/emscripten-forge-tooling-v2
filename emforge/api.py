@@ -1,0 +1,250 @@
+"""The Python API of emforge: one function per command.
+
+Every function takes the config file of a recipes repo, returns plain data
+(what the command prints with `--json`) and raises `emforge.Error` when it
+cannot do its job. With `dry_run` everything runs except the steps that
+change something; those are in the result instead.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+import networkx as nx
+
+from . import Error, port
+from . import config as config_module
+from .graph import build_graph, build_order
+from .graph import dependents as graph_dependents
+from .lint import lint as lint_rules
+from .render import Output, render_all, render_command
+from .runner import Runner, open_url
+from .verify import read_package
+from .verify import verify as verify_rules
+
+CONFIG = "emforge.toml"
+
+
+def _load(config, platform: str | None):
+    """Config, rendered outputs and graph. Fails if a recipe does not render."""
+    config = config_module.load(Path(config))
+    outputs, failures = render_all(config, platform)
+    if failures:
+        raise Error("\n".join(f"error: cannot render {f['recipe_dir']} ({f['platform'] or 'native'}):\n{f['error']}" for f in failures))
+    return config, outputs, build_graph(outputs)
+
+
+def list_packages(platform: str | None = None, *, config=CONFIG) -> list[dict]:
+    """Every package the recipes produce, one entry per package, variant and platform.
+
+    `platform`: of the wasm packages, only those for this platform; the native
+    packages are always included. `native`: only the native ones.
+    """
+    _, outputs, _ = _load(config, platform)
+    return [o.to_json() for o in sorted(outputs, key=lambda o: (o.name, o.platform, o.build_string))]
+
+
+def dependents(*names: str, platform: str | None = None, config=CONFIG) -> list[str]:
+    """Every package that directly or indirectly needs `names`, in build order."""
+    _, _, graph = _load(config, platform)
+    return build_order(graph, graph_dependents(graph, list(names)))
+
+
+def order(*names: str, platform: str | None = None, config=CONFIG) -> list[str]:
+    """`names` (default: all packages) in the order they have to be built."""
+    _, _, graph = _load(config, platform)
+    return build_order(graph, names or None)
+
+
+def _changed_names(config, runner: Runner, outputs: list[Output], since: str) -> list[str]:
+    """Names of the packages whose recipe folder changed between `since` and HEAD."""
+    files = runner.read(["git", "diff", "--name-only", since, "HEAD"], cwd=config.root).split()
+    changed = [config.root / f for f in files]
+    return sorted({o.name for o in outputs if any(f.is_relative_to(o.recipe_dir) for f in changed)})
+
+
+def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None:
+    """Copy the packages of a recipe that are already on our channel into the output folder.
+
+    Only when the channel has some of them and not all: then the build skips
+    those (`--skip-existing`) and builds the rest. The output folder is the
+    first channel of a build and priority is strict, so a package that is
+    there in some variants only hides the other variants on our channel from
+    everything built later (seen: libxml2 with threads built, libarchive
+    without threads then found no libxml2).
+    The channel is asked for each file, not for its index: prefix.dev writes
+    the index up to 30 minutes after an upload (seen: libflang-rt without
+    threads was uploaded, not yet in `repodata.json`, and so not fetched).
+    """
+    present = []
+    for output in outputs:
+        name = f"{output.name}-{output.version}-{output.build_string}.conda"
+        try:
+            open_url(f"{config.channels[0]}/{output.platform}/{name}").close()
+        except (OSError, ValueError):  # not there, or the channel is only a name
+            continue
+        present.append((output.platform, name))
+    if len(present) == len(outputs):
+        return
+    for platform, name in present:
+        folder = config.output_dir / platform
+        if not (folder / name).exists():
+            runner.download(f"{config.channels[0]}/{platform}/{name}", folder / name)
+            if not runner.dry_run:
+                for index in folder.glob("repodata*"):  # stale now; rattler-build writes it again
+                    index.unlink()
+
+
+def build(
+    *names: str,
+    since: str | None = None,
+    with_dependents: bool = False,
+    platform: str | None = None,
+    keep_going: bool = False,
+    extra: list[str] = (),
+    config=CONFIG,
+    dry_run: bool = False,
+) -> dict:
+    """Build packages in dependency order.
+
+    `since`: also every package whose recipe changed between this git ref and
+    HEAD. `with_dependents`: also everything that needs the selected packages.
+    `extra`: more arguments for rattler-build.
+    A failed build raises `Error`. With `keep_going` the recipes that do not
+    need the failed package are still built, and the result lists what
+    `failed` and what was `skipped`.
+    """
+    config, outputs, graph = _load(config, platform)
+    runner = Runner(dry_run)
+    selected = set(names)
+    if since:
+        selected |= set(_changed_names(config, runner, outputs, since))
+    if with_dependents:
+        selected |= graph_dependents(graph, list(selected))
+    ordered = build_order(graph, selected)
+
+    # A recipe builds all its packages at once, once per platform: recipes are
+    # ordered so that each comes after everything any of its packages needs.
+    recipe_of = {output.name: output.recipe_dir for output in outputs}
+    recipes = []
+    for recipe_dir in build_order(graph, selected, group=recipe_of):
+        for output in outputs:
+            key = (output.recipe_dir, output.build_for)
+            if output.recipe_dir == recipe_dir and output.name in selected and key not in recipes:
+                recipes.append(key)
+    # After a failure (keep_going) nothing that needs a failed package is
+    # built, for tests included. A failed wasm build only stops builds for
+    # the same platform; a failed native one (None) stops all.
+    failed, skipped, broken = [], [], {}
+    for recipe_dir, build_for in recipes:
+        recipe_names = {o.name for o in outputs if o.recipe_dir == recipe_dir}
+        where = f"{os.path.relpath(recipe_dir, config.root)} ({build_for or 'native'})"
+        if recipe_names & (broken.get(None, set()) | broken.get(build_for, set())):
+            skipped.append(where)
+            continue
+        _fetch_built_variants(config, runner, [o for o in outputs if (o.recipe_dir, o.build_for) == (recipe_dir, build_for)])
+        try:
+            runner.run(render_command(config, recipe_dir, build_for) + list(extra))
+        except Error as error:
+            if not keep_going:
+                raise
+            print(error, file=sys.stderr)
+            failed.append(where)
+            needs = set().union(recipe_names, *(nx.descendants(graph, name) for name in recipe_names))
+            broken.setdefault(build_for, set()).update(needs)
+    return {
+        "packages": ordered,
+        # CI uses this to decide which machines are needed at all.
+        "platforms": sorted({o.platform for o in outputs if o.name in ordered}),
+        "recipes": len(recipes),
+        "commands": runner.recorded,
+        "failed": failed,
+        "skipped": skipped,
+    }
+
+
+def lint(platform: str | None = None, *, config=CONFIG) -> list[dict]:
+    """The recipes that break a repo rule; empty if all is well."""
+    config, outputs, _ = _load(config, platform)
+    problems = lint_rules(config, outputs)
+    return [p | {"recipe_dir": os.path.relpath(p["recipe_dir"], config.root)} for p in problems]
+
+
+def verify(*, config=CONFIG) -> dict:
+    """Check the built packages in the output folder: `packages` checked and `problems` found.
+
+    Do build string and dependencies say what a package was built against
+    (emscripten ABI and flavor, Python version)?
+    """
+    config = config_module.load(Path(config))
+    files = [p for p in sorted(config.output_dir.glob("*/*.conda")) if p.parent.name != "broken"]
+    problems = verify_rules({f"{p.parent.name}/{p.name}": read_package(p) for p in files})
+    return {"packages": len(files), "problems": problems}
+
+
+def _port_config(config, ref: str | None):
+    config = config_module.load(Path(config))
+    if ref and config.port:
+        config.port.ref = ref
+    return config
+
+
+def port_add(source: str, to: str | None = None, *, ref: str | None = None, config=CONFIG, dry_run: bool = False) -> dict:
+    """Copy a recipe folder from the old repo and record where it came from.
+
+    `source`: recipe folder in the old repo. `to`: folder in this repo
+    (default: the same path). `ref`: git ref of the old repo to copy from
+    (default: the one in emforge.toml).
+    """
+    return port.add(_port_config(config, ref), source, to, dry_run)
+
+
+def port_status(*, config=CONFIG) -> dict:
+    """Ported recipes that changed in the old repo, and old recipes not ported yet."""
+    return port.status(config_module.load(Path(config)))
+
+
+def port_update(*recipes: str, all: bool = False, ref: str | None = None, config=CONFIG, dry_run: bool = False) -> list[dict]:
+    """Merge what changed in the old repo into ported recipes; changes made here are kept.
+
+    One result per recipe; files that cannot be merged cleanly get conflict
+    markers and are listed in `conflicts`. `all`: every ported recipe that
+    changed in the old repo.
+    """
+    config = _port_config(config, ref)
+    return [port.update(config, dest, dry_run) for dest in (port.status(config)["changed"] if all else recipes)]
+
+
+def delete(*packages: str, config=CONFIG, dry_run: bool = False) -> dict:
+    """Delete package files from the channel. This cannot be undone.
+
+    `packages`: files as <platform folder>/<file name>, e.g. noarch/foo-1.0-h123_0.conda.
+    """
+    config = config_module.load(Path(config))
+    runner = Runner(dry_run)
+    for package in packages:
+        if package.count("/") != 1 or not package.endswith((".conda", ".tar.bz2")):
+            raise Error(f"error: {package} is not <platform folder>/<file name>, e.g. noarch/foo-1.0-h123_0.conda")
+    for package in packages:
+        runner.run([sys.executable, "-m", "emforge.prefix", config.upload_channel, package])
+    return {"channel": config.upload_channel, "packages": list(packages)}
+
+
+def upload(*subdirs: str, attestation: bool = False, config=CONFIG, dry_run: bool = False) -> dict:
+    """Upload the packages in the output folder to the channel.
+
+    `subdirs`: only these platform folders, e.g. osx-arm64 (default: all).
+    `attestation`: generate a sigstore attestation; only works in CI with
+    trusted publishing.
+    """
+    config = config_module.load(Path(config))
+    runner = Runner(dry_run)
+    # (only .conda: output/src_cache holds downloaded sources named *.tar.bz2.
+    # output/broken: where rattler-build moves a package whose test failed)
+    packages = sorted(config.output_dir.glob("*/*.conda"))
+    packages = [p for p in packages if p.parent.name != "broken" and (not subdirs or p.parent.name in subdirs)]
+    for package in packages:
+        # (--skip-existing: `build` copies packages from the channel into the output folder)
+        cmd = [config.rattler_build, "upload", "prefix", "--skip-existing", "--channel", config.upload_channel]
+        runner.run(cmd + (["--generate-attestation"] if attestation else []) + [str(package)])
+    return {"channel": config.upload_channel, "packages": [str(p) for p in packages]}
