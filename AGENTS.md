@@ -5,11 +5,13 @@ migrates emscripten-forge packages. Recipes live in a different repo.
 
 Status: early rewrite. If something below says "planned", it does not exist yet.
 
-## The three repos
+## The repos
 
 - `emscripten-forge-tooling-v2` (this one): the `emforge` package. No recipes.
-- `emscripten-forge-recipes-v2`: recipes, `variant.yaml`, channel config, CI workflows.
-- `emscripten-forge-migrations-v2`: migration definitions and their per-package state.
+- `emscripten-forge-recipes-v2`: recipes, `variant.yaml`, channel config, CI
+  workflows, the website (`docs/`).
+- `emscripten-forge-migrations-v2`: no longer part of the design (it was meant
+  for migration definitions and state files; see "No state" below).
 
 The old monorepo `emscripten-forge/recipes` (tooling in `emci/`) is the thing
 being replaced. Fixes are still carried over from it with `emforge port` (planned).
@@ -29,6 +31,15 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 - The dependency graph is built from rendered and solved recipes, with the same
   channel order as the build. Never from parsing raw `recipe.yaml`.
 - The channel and the variant file are config values passed in, never hardcoded.
+- No state. emforge keeps no file that says what was built, is in progress or
+  is done: such a file can be wrong. What exists is asked from the channel
+  (per package file, not its index), what should exist is rendered from the
+  recipes, and the difference is what is left to do.
+  A migration (planned) is therefore not a thing of its own: it is a change
+  to `variant.yaml` (a new value next to the old one), followed by building
+  what is missing; its progress is that same difference. The one thing the
+  channel cannot say is that a build was tried and failed; that is to be
+  remembered outside the repos (a tracking issue), not in a state file.
 
 ## CLI rules (so agents can use it)
 
@@ -52,7 +63,8 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 ## What exists
 
 Commands: `list`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, `lint`, `port add`,
-`port status`, `port update`. Planned: `migration`, version bumps.
+`port status`, `port update`. Planned: `status` (what is on the channel and what is missing), building what
+is missing (migrations), version bumps.
 
 - `build` stops at the first failed recipe (what a merge should do). With
   `--keep-going` it still builds every recipe that does not need a failed
