@@ -8,7 +8,7 @@ Rendering is done without solving, so it also works while our channel is empty.
 import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import Error
@@ -27,6 +27,7 @@ class Output:
     build_for: str | None  # target platform to build the recipe with; None means native
     recipe_dir: Path
     requirements: dict[str, list[str]]  # kind -> package names
+    variant: dict[str, str] = field(default_factory=dict)  # the variant values it is built with, e.g. python -> 3.14.* *_cp314
 
     def to_json(self) -> dict:
         return asdict(self) | {"recipe_dir": str(self.recipe_dir)}
@@ -93,6 +94,7 @@ def render_recipe(config: Config, recipe_dir: Path, platform: str | None) -> lis
             build_for=platform,
             recipe_dir=recipe_dir,
             requirements=_requirements(o["recipe"]),
+            variant={key: str(value) for key, value in o["build_configuration"]["variant"].items()},
         )
         for o in json.loads(result.stdout)
     ]

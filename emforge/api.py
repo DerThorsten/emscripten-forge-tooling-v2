@@ -7,6 +7,7 @@ change something; those are in the result instead.
 """
 
 import os
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -111,6 +112,41 @@ def _on_channel(config, platform: str, name: str) -> bool:
     except (OSError, ValueError):  # not there, or the channel is only a name
         return False
     return True
+
+
+def status(*names: str, platform: str | None = None, config=CONFIG) -> dict:
+    """What the recipes produce, and which of it is on our channel.
+
+    Nothing is remembered: the recipes are rendered and the channel is asked
+    for every package file. `packages` has one entry per package file, with
+    `on_channel`. `summary` counts them (`[on the channel, all]`) per platform
+    and per value of every key of the variant file that has more than one
+    value: that is the progress of a migration. Native packages are only
+    known for the platform this runs on.
+    `names`, `platform`: as for `list_packages`.
+    """
+    packages = list_packages(*names, platform=platform, config=config)
+    config = config_module.load(Path(config))
+    with ThreadPoolExecutor(32) as pool:
+        found = pool.map(lambda p: _on_channel(config, p["platform"], f"{p['name']}-{p['version']}-{p['build_string']}.conda"), packages)
+    for package, on_channel in zip(packages, found):
+        package["on_channel"] = on_channel
+    # (top-level keys of the variant file; no YAML reader needed for that)
+    text = config.variant_config.read_text() if config.variant_config.is_file() else ""
+    keys = ["platform"] + re.findall(r"^([\w.-]+):", text, re.MULTILINE)
+    summary = {}
+    for key in keys:
+        counts = {}
+        for package in packages:
+            value = package["platform"] if key == "platform" else package["variant"].get(key)
+            # (a value that is not in the file is the pin of one package build, not a variant)
+            if value is not None and (key == "platform" or value in text):
+                count = counts.setdefault(value, [0, 0])
+                count[0] += package["on_channel"]
+                count[1] += 1
+        if key == "platform" or len(counts) > 1:
+            summary[key] = dict(sorted(counts.items()))
+    return {"channel": config.channels[0], "packages": packages, "summary": summary}
 
 
 def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None:

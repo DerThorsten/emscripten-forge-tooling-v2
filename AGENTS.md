@@ -62,9 +62,15 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, `lint`, `port add`,
-`port status`, `port update`. Planned: `status` (what is on the channel and what is missing), building what
-is missing (migrations), version bumps.
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, `lint`, `port add`,
+`port status`, `port update`. Planned: building what is missing (migrations), version bumps.
+
+- `status` renders the recipes, asks the channel for every package file and
+  reports what is missing; it also counts per platform and per value of each
+  variant-file key with more than one value (the progress of a migration).
+  It only sees native packages for the platform it runs on (a Mac does not
+  say whether the linux-64 compilers are there). It does not know about
+  failed or running builds.
 
 - `build` stops at the first failed recipe (what a merge should do). With
   `--keep-going` it still builds every recipe that does not need a failed

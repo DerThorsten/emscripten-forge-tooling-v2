@@ -68,6 +68,32 @@ def list_(*names: str, platform: str | None = None, common: Common = Common()):
 
 
 @app.command
+def status(*names: str, platform: str | None = None, common: Common = Common()):
+    """Show which of the packages the recipes produce are on the channel.
+
+    Nothing is remembered: the recipes are rendered and the channel is asked
+    for every package file. Prints the count per platform and per variant
+    value (the progress of a migration), then every missing package file.
+
+    Parameters
+    ----------
+    names
+        Only these packages: package names, or folders with recipes.
+    platform
+        Of the wasm packages, only those for this platform, e.g.
+        emscripten-wasm32 (default: wasm32 and wasm64).
+    """
+    result = api.status(*names, platform=platform, config=common.config)
+    lines = [f"channel: {result['channel']}"]
+    for key, counts in result["summary"].items():
+        lines += [f"{key}:"] + [f"  {value}: {present} of {total}" for value, (present, total) in counts.items()]
+    missing = [p for p in result["packages"] if not p["on_channel"]]
+    lines += [f"missing: {len(missing)} of {len(result['packages'])}"]
+    lines += [f"  {p['platform']}/{p['name']}-{p['version']}-{p['build_string']}.conda" for p in missing]
+    _emit(common, result, lines)
+
+
+@app.command
 def dependents(*names: str, platform: str | None = None, common: Common = Common()):
     """List every package that directly or indirectly needs NAMES, in build order.
 

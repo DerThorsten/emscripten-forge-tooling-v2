@@ -19,6 +19,7 @@ from .api import (  # noqa: E402  (Error has to exist first)
     port_add,
     port_status,
     port_update,
+    status,
     upload,
     verify,
 )
