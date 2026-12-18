@@ -98,6 +98,7 @@ def fake_rattler_build(tmp_path, monkeypatch):
         "import os, sys\n"
         "if '--render-only' in sys.argv:\n"
         f"    os.execv({real!r}, sys.argv)\n"
+        "print('this is the fake rattler-build')\n"
         "args = ' '.join(sys.argv)\n"
         "sys.exit('folder-name-is-not' in args and 'emscripten-wasm32' in args)\n"
     )
@@ -121,6 +122,17 @@ def test_build_keep_going(repo, tmp_path, monkeypatch):
     built = [(Path(c[c.index("--recipe") + 1]).name, c[c.index("--target-platform") + 1] if "--target-platform" in c else None) for c in result["commands"]]
     assert ("pkgc", "emscripten-wasm64") in built and ("pkgc", "emscripten-wasm32") not in built
     assert ("mytool", None) in built
+    # one entry per recipe build, with its log; a failed one has the end of the log
+    status = {b["where"]: b["status"] for b in result["builds"]}
+    assert status["recipes/recipes_wasm/pkgc (emscripten-wasm32)"] == "skipped"
+    assert status["recipes/recipes_wasm/pkgc (emscripten-wasm64)"] == "built"
+    (failed,) = [b for b in result["builds"] if b["status"] == "failed"]
+    assert failed["log_tail"] == ["this is the fake rattler-build"]
+    assert Path(failed["log"]).read_text() == "this is the fake rattler-build\n"
+
+    # default: the builds after the failure are not run
+    result = json.loads(subprocess.run(cmd, capture_output=True, text=True).stdout)
+    assert [b["status"] for b in result["builds"]][-1] == "not run" and len(result["failed"]) == 1
 
 
 def test_build_fetches_the_variants_already_on_the_channel(repo, tmp_path, monkeypatch):
@@ -190,8 +202,16 @@ def test_upload_dry_run(repo):
     (repo / "output" / "src_cache").mkdir()
     (repo / "output" / "src_cache" / "abc_expat-2.6.4.tar.bz2").write_text("")
     result = emforge(repo, "upload", "--dry-run")
-    assert result == {"channel": "test-channel", "packages": [str(package)]}
+    assert result == {"channel": "test-channel", "packages": [str(package)], "existing": []}
     assert emforge(repo, "upload", "osx-arm64", "--dry-run")["packages"] == []
+
+    # what the channel has is not uploaded again
+    channel = repo.parent / "channel" / "emscripten-wasm32"
+    channel.mkdir(parents=True)
+    (channel / package.name).write_text("")
+    config = repo / "emforge.toml"
+    config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", channel.parent.as_uri()))
+    assert emforge(repo, "upload", "--dry-run") == {"channel": "test-channel", "packages": [], "existing": [str(package)]}
 
 
 def test_delete_dry_run(repo):

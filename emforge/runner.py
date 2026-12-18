@@ -39,8 +39,12 @@ class Runner:
         with open_url(url) as response:
             path.write_bytes(response.read())
 
-    def run(self, cmd: list[str], cwd=None) -> None:
-        """Run a command that changes something. Skipped in dry-run."""
+    def run(self, cmd: list[str], cwd=None, log=None) -> None:
+        """Run a command that changes something. Skipped in dry-run.
+
+        With `log` (a path) all the command prints is also written to that
+        file, and shown on stderr.
+        """
         cmd = [str(c) for c in cmd]
         self.recorded.append(cmd)
         if self.dry_run:
@@ -49,6 +53,16 @@ class Runner:
         # rattler-build: log lines without boxes and colours, easy to grep and
         # short for an agent to read (set the variable yourself for another style)
         env = {"RATTLER_BUILD_LOG_STYLE": "plain"} | os.environ
-        code = subprocess.run(cmd, cwd=cwd, env=env).returncode
+        if log is None:
+            code = subprocess.run(cmd, cwd=cwd, env=env).returncode
+        else:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "w") as file, subprocess.Popen(
+                cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+            ) as process:
+                for line in process.stdout:
+                    sys.stderr.write(line)
+                    file.write(line)
+            code = process.returncode
         if code != 0:
             raise Error(f"error: command failed with exit code {code}: {shlex.join(cmd)}")

@@ -122,13 +122,13 @@ def build(
         config=common.config,
         dry_run=common.dry_run,
     )
-    _emit(
-        common,
-        result,
-        [f"{'would run' if common.dry_run else 'ran'} {result['recipes']} recipe build(s) for: {' '.join(result['packages']) or 'nothing'}"]
-        + [f"failed: {where}" for where in result["failed"]]
-        + [f"not built, needs a failed package: {where}" for where in result["skipped"]],
-    )
+    lines = []
+    for b in result["builds"]:
+        line = f"{b['status']}: {b['where']}"
+        if "log" in b:
+            line += f", {b['seconds']} s, {len(b['packages'])} package(s), log: {b['log']}"
+        lines.append(line)
+    _emit(common, result, lines or ["nothing to build"])
     if result["failed"]:
         raise SystemExit(1)
 
@@ -245,4 +245,5 @@ def upload(*subdirs: str, attestation: bool = False, common: Common = Common()):
     """
     result = api.upload(*subdirs, attestation=attestation, config=common.config, dry_run=common.dry_run)
     verb = "would upload" if common.dry_run else "uploaded"
-    _emit(common, result, [f"{verb} {len(result['packages'])} package(s) to {result['channel']}"])
+    lines = [f"{verb} {len(result['packages'])} package(s) to {result['channel']}; {len(result['existing'])} were already there"]
+    _emit(common, result, lines + [f"  {Path(p).parent.name}/{Path(p).name}" for p in result["packages"]])

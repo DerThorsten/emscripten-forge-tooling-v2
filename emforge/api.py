@@ -8,6 +8,8 @@ change something; those are in the result instead.
 
 import os
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import networkx as nx
@@ -63,6 +65,23 @@ def _changed_names(config, runner: Runner, outputs: list[Output], since: str) ->
     return sorted({o.name for o in outputs if any(f.is_relative_to(o.recipe_dir) for f in changed)})
 
 
+def _file_name(output: Output) -> str:
+    return f"{output.name}-{output.version}-{output.build_string}.conda"
+
+
+def _on_channel(config, platform: str, name: str) -> bool:
+    """Is this package file on our channel (the first in `channels`)?
+
+    The channel is asked for the file, not for its index: prefix.dev writes
+    the index up to 30 minutes after an upload.
+    """
+    try:
+        open_url(f"{config.channels[0]}/{platform}/{name}").close()
+    except (OSError, ValueError):  # not there, or the channel is only a name
+        return False
+    return True
+
+
 def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None:
     """Copy the packages of a recipe that are already on our channel into the output folder.
 
@@ -71,19 +90,11 @@ def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None
     first channel of a build and priority is strict, so a package that is
     there in some variants only hides the other variants on our channel from
     everything built later (seen: libxml2 with threads built, libarchive
-    without threads then found no libxml2).
-    The channel is asked for each file, not for its index: prefix.dev writes
-    the index up to 30 minutes after an upload (seen: libflang-rt without
-    threads was uploaded, not yet in `repodata.json`, and so not fetched).
+    without threads then found no libxml2; and libflang-rt without threads,
+    uploaded but not yet in the channel's index, when that was still read).
     """
-    present = []
-    for output in outputs:
-        name = f"{output.name}-{output.version}-{output.build_string}.conda"
-        try:
-            open_url(f"{config.channels[0]}/{output.platform}/{name}").close()
-        except (OSError, ValueError):  # not there, or the channel is only a name
-            continue
-        present.append((output.platform, name))
+    names = [(o.platform, _file_name(o)) for o in outputs]
+    present = [(platform, name) for platform, name in names if _on_channel(config, platform, name)]
     if len(present) == len(outputs):
         return
     for platform, name in present:
@@ -110,9 +121,12 @@ def build(
     `since`: also every package whose recipe changed between this git ref and
     HEAD. `with_dependents`: also everything that needs the selected packages.
     `extra`: more arguments for rattler-build.
-    A failed build raises `Error`. With `keep_going` the recipes that do not
-    need the failed package are still built, and the result lists what
-    `failed` and what was `skipped`.
+    The result has one entry per recipe build in `builds`: its `status`
+    (built, failed, skipped, not run), the `seconds` it took, its `log` file,
+    the `packages` it wrote and, if it failed, the last lines of the log
+    (`log_tail`). `failed` and `skipped` name those builds again. The first
+    failure stops the rest; with `keep_going` the recipes that do not need the
+    failed package are still built.
     """
     config, outputs, graph = _load(config, platform)
     runner = Runner(dry_run)
@@ -135,31 +149,46 @@ def build(
     # After a failure (keep_going) nothing that needs a failed package is
     # built, for tests included. A failed wasm build only stops builds for
     # the same platform; a failed native one (None) stops all.
-    failed, skipped, broken = [], [], {}
+    builds, broken, stopped = [], {}, False
     for recipe_dir, build_for in recipes:
         recipe_names = {o.name for o in outputs if o.recipe_dir == recipe_dir}
-        where = f"{os.path.relpath(recipe_dir, config.root)} ({build_for or 'native'})"
-        if recipe_names & (broken.get(None, set()) | broken.get(build_for, set())):
-            skipped.append(where)
+        mine = [o for o in outputs if (o.recipe_dir, o.build_for) == (recipe_dir, build_for)]
+        folder = os.path.relpath(recipe_dir, config.root)
+        entry = {"recipe": folder, "platform": build_for or "native", "where": f"{folder} ({build_for or 'native'})"}
+        builds.append(entry)
+        if stopped:
+            entry["status"] = "not run"  # an earlier build failed
             continue
-        _fetch_built_variants(config, runner, [o for o in outputs if (o.recipe_dir, o.build_for) == (recipe_dir, build_for)])
+        if recipe_names & (broken.get(None, set()) | broken.get(build_for, set())):
+            entry["status"] = "skipped"  # needs a failed package
+            continue
+        _fetch_built_variants(config, runner, mine)
+        log = config.output_dir / "logs" / f"{folder.replace(os.sep, '_')}-{build_for or 'native'}.log"
+        start = time.time()
         try:
-            runner.run(render_command(config, recipe_dir, build_for) + list(extra))
+            runner.run(render_command(config, recipe_dir, build_for) + list(extra), log=log)
+            entry["status"] = "would build" if dry_run else "built"
         except Error as error:
-            if not keep_going:
-                raise
             print(error, file=sys.stderr)
-            failed.append(where)
+            entry["status"] = "failed"
+            entry["log_tail"] = log.read_text().splitlines()[-50:]
+            stopped = not keep_going
             needs = set().union(recipe_names, *(nx.descendants(graph, name) for name in recipe_names))
             broken.setdefault(build_for, set()).update(needs)
+        if not dry_run:
+            entry["seconds"] = round(time.time() - start)
+            entry["log"] = str(log)
+            # what this build wrote; the rest was there already (--skip-existing) or failed
+            files = [config.output_dir / o.platform / _file_name(o) for o in mine]
+            entry["packages"] = sorted(f"{f.parent.name}/{f.name}" for f in files if f.exists() and f.stat().st_mtime >= start)
     return {
         "packages": ordered,
         # CI uses this to decide which machines are needed at all.
         "platforms": sorted({o.platform for o in outputs if o.name in ordered}),
-        "recipes": len(recipes),
+        "builds": builds,
         "commands": runner.recorded,
-        "failed": failed,
-        "skipped": skipped,
+        "failed": [b["where"] for b in builds if b["status"] == "failed"],
+        "skipped": [b["where"] for b in builds if b["status"] in ("skipped", "not run")],
     }
 
 
@@ -235,7 +264,8 @@ def upload(*subdirs: str, attestation: bool = False, config=CONFIG, dry_run: boo
 
     `subdirs`: only these platform folders, e.g. osx-arm64 (default: all).
     `attestation`: generate a sigstore attestation; only works in CI with
-    trusted publishing.
+    trusted publishing. The result lists the `packages` uploaded and the ones
+    left out because the channel has them (`existing`).
     """
     config = config_module.load(Path(config))
     runner = Runner(dry_run)
@@ -243,8 +273,12 @@ def upload(*subdirs: str, attestation: bool = False, config=CONFIG, dry_run: boo
     # output/broken: where rattler-build moves a package whose test failed)
     packages = sorted(config.output_dir.glob("*/*.conda"))
     packages = [p for p in packages if p.parent.name != "broken" and (not subdirs or p.parent.name in subdirs)]
+    # (`build` copies packages from the channel into the output folder)
+    with ThreadPoolExecutor() as pool:
+        there = list(pool.map(lambda p: _on_channel(config, p.parent.name, p.name), packages))
+    existing = [p for p, on_channel in zip(packages, there) if on_channel]
+    packages = [p for p, on_channel in zip(packages, there) if not on_channel]
     for package in packages:
-        # (--skip-existing: `build` copies packages from the channel into the output folder)
         cmd = [config.rattler_build, "upload", "prefix", "--skip-existing", "--channel", config.upload_channel]
         runner.run(cmd + (["--generate-attestation"] if attestation else []) + [str(package)])
-    return {"channel": config.upload_channel, "packages": [str(p) for p in packages]}
+    return {"channel": config.upload_channel, "packages": [str(p) for p in packages], "existing": [str(p) for p in existing]}

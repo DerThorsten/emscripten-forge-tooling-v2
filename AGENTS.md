@@ -60,6 +60,13 @@ Commands: `list`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, 
   build with strict priority, would have the package in the newly built
   variants only and hide the others. `upload` therefore skips what the
   channel already has.
+- `build` reports one entry per recipe build (`builds` in `--json`): status
+  (built, failed, skipped, not run), seconds, the packages it wrote, and its
+  log file `output/logs/<recipe folder>-<platform>.log`; a failed one also
+  has the last 50 lines of the log (`log_tail`). The log is still shown, on
+  stderr.
+- `upload` asks the channel for each file first and uploads only what is
+  not there; it reports both lists (`packages`, `existing`).
 - `build` does not pass `--skip-existing` on its own; the workflows do, with
   `--extra=--skip-existing=all`.
 - rattler-build runs with `RATTLER_BUILD_LOG_STYLE=plain` (no boxes around
