@@ -3,3 +3,5 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 output/
+docs/_build/
+docs/commands.md

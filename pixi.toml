@@ -18,3 +18,16 @@ emforge = { path = ".", editable = true }
 [tasks]
 emforge = "emforge"
 test = "pytest tests"
+
+[feature.docs.dependencies]
+sphinx = "*"
+myst-parser = "*"
+furo = "*"
+sphinx-autobuild = "*"
+
+[feature.docs.tasks]
+docs = "sphinx-build -W docs docs/_build"
+docs-serve = "sphinx-autobuild --ignore docs/commands.md docs docs/_build"
+
+[environments]
+docs = ["docs"]
