@@ -67,9 +67,11 @@ Commands: `list`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, 
   is built or uploaded.
 - `pixi run emforge --config <path to a recipes repo>/emforge.toml <command>`:
   try a command against a real recipes repo.
-- `pixi run -e docs docs` (or `docs-serve`): the documentation in `docs/`
-  (Sphinx, Markdown pages, furo theme in monokai colours), built into
-  `docs/_build`. `docs/commands.md` is written by `docs/conf.py` from
+- `pixi run -e docs docs`: the documentation in `docs/` (Sphinx, Markdown
+  pages, furo theme in monokai colours), built into `docs/_build`.
+  `pixi run -e docs docs-watch` serves it locally and rebuilds on every
+  change. The workflow `publish-docs.yaml` publishes it to GitHub Pages on
+  every push to main. `docs/commands.md` is written by `docs/conf.py` from
   `--help` of every command on each build; it is not in git.
 
 ## Layout

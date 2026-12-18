@@ -27,7 +27,7 @@ sphinx-autobuild = "*"
 
 [feature.docs.tasks]
 docs = "sphinx-build -W docs docs/_build"
-docs-serve = "sphinx-autobuild --ignore docs/commands.md docs docs/_build"
+docs-watch ="sphinx-autobuild --ignore docs/commands.md docs docs/_build"
 
 [environments]
 docs = ["docs"]
