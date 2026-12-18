@@ -61,7 +61,9 @@ def list_(*, platform: str | None = None, common: Common = Common()):
     Parameters
     ----------
     platform
-        Only render wasm recipes for this platform (native recipes are always included).
+        Of the wasm packages, list only those for this platform, e.g.
+        emscripten-wasm32 (default: wasm32 and wasm64). The native packages
+        (compilers and tools) are always listed.
     """
     config, outputs, _ = _load(common, platform)
     outputs.sort(key=lambda o: (o.name, o.platform, o.build_string))
@@ -151,7 +153,9 @@ def build(
     with_dependents
         Also build everything that needs the selected packages.
     platform
-        Only build wasm recipes for this platform; `native` builds the native recipes only.
+        Build the wasm packages for this platform only, e.g. emscripten-wasm32
+        (default: wasm32 and wasm64). `native`: build no wasm packages, only
+        the native ones (compilers and tools).
     keep_going
         After a failed build, still build the recipes that do not need it
         (default: stop at the first failure).
