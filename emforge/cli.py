@@ -182,6 +182,33 @@ def build(
 
 
 @app.command
+def bump(*names: str, common: Common = Common()):
+    """Update recipes to the newest released version of their source.
+
+    Looks the version up at PyPI or in the tags of the source's git
+    repository, then changes version, checksum and build number in the
+    recipe. Only the files are changed; nothing is committed or built.
+    With --dry-run nothing is changed: it shows what is out of date.
+
+    A recipe says what it allows in its `extra` section:
+    `version-updates: {allow: minor, reason: ...}` with major (default),
+    minor, patch, none, or a limit such as "<5". Prereleases are never taken.
+
+    Parameters
+    ----------
+    names
+        Only these: package names, or folders with recipes (default: all).
+    """
+    results = api.bump(*names, config=common.config, dry_run=common.dry_run)
+    lines = []
+    for r in results:
+        if r["status"] != "up to date":
+            versions = f" {r['current']} -> {r.get('version') or r['latest']}" if "latest" in r else ""
+            lines.append(f"{r['status']}: {r['recipe']}{versions}" + (f" ({r['reason']})" if "reason" in r else ""))
+    _emit(common, results, lines + [f"{sum(r['status'] == 'up to date' for r in results)} recipe(s) are up to date"])
+
+
+@app.command
 def lint(*, platform: str | None = None, common: Common = Common()):
     """Check all recipes against the repo rules; exits with code 1 if a rule is broken."""
     problems = api.lint(platform, config=common.config)

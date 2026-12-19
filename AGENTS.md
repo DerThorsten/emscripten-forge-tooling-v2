@@ -62,8 +62,20 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, `lint`, `port add`,
-`port status`, `port update`. Planned: building what is missing (migrations), version bumps.
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, `lint`, `bump`,
+`port add`, `port status`, `port update`. Planned: building what is missing (migrations), opening pull
+requests for version updates.
+
+- `bump` updates recipes to the newest released version of their source
+  (version, checksums, build number back to 0), looked up at PyPI or in the
+  tags of the source's git repository; `--dry-run` shows what is out of
+  date. A recipe sets `extra: version-updates: {allow, reason, repo}`
+  (`allow`: major (default), minor, patch, none, or a limit such as "<5";
+  `repo`: where the tags are); the old `extra: skip-auto-updates: true`
+  still opts out. Prereleases are never taken. It only changes files in the
+  working tree. It does not look at the pins in the variant file, and it
+  cannot update a recipe whose version is computed or whose url needs more
+  than the version (sqlite, python).
 
 - `status` renders the recipes, asks the channel for every package file and
   reports what is missing; it also counts per platform and per value of each
@@ -120,6 +132,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
   later merges old-repo changes into them (3-way per file, local changes are
   kept). State is `ported.json` in the recipes repo. It only changes files in
   the working tree; it does not commit or open pull requests.
+- `emforge/bump.py`: version updates of one recipe (what `bump` does).
 - `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/verify.py`: rules checked on built packages.
 - `emforge/prefix.py`: deletes a package file from the prefix.dev channel, with

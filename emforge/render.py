@@ -29,6 +29,9 @@ class Output:
     requirements: dict[str, list[str]]  # kind -> package names
     variant: dict[str, str] = field(default_factory=dict)  # the variant values it is built with, e.g. python -> 3.14.* *_cp314
 
+    sources: list[dict] = field(default_factory=list)  # the downloaded sources: url, sha256
+    extra: dict = field(default_factory=dict)  # the recipe's `extra` section
+
     def to_json(self) -> dict:
         return asdict(self) | {"recipe_dir": str(self.recipe_dir)}
 
@@ -56,6 +59,13 @@ def _requirements(recipe: dict) -> dict[str, list[str]]:
         for names in (test.get("requirements") or {}).values():
             reqs["test"] += _names(names)
     return {kind: sorted(set(names)) for kind, names in reqs.items()}
+
+
+def _sources(recipe: dict) -> list[dict]:
+    """The sources with a url and a checksum, of the recipe and of its staging outputs."""
+    sections = [recipe] + recipe.get("staging_caches", [])
+    sources = [source for section in sections for source in section.get("source") or []]
+    return [{"url": s["url"], "sha256": s["sha256"]} for s in sources if isinstance(s.get("url"), str) and s.get("sha256")]
 
 
 def find_recipes(config: Config) -> list[tuple[Path, str | None]]:
@@ -95,6 +105,8 @@ def render_recipe(config: Config, recipe_dir: Path, platform: str | None) -> lis
             recipe_dir=recipe_dir,
             requirements=_requirements(o["recipe"]),
             variant={key: str(value) for key, value in o["build_configuration"]["variant"].items()},
+            sources=_sources(o["recipe"]),
+            extra=o["recipe"].get("extra") or {},
         )
         for o in json.loads(result.stdout)
     ]

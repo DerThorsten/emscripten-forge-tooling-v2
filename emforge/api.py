@@ -17,6 +17,7 @@ import networkx as nx
 
 from . import Error, port
 from . import config as config_module
+from .bump import bump as bump_recipe
 from .graph import build_graph, build_order
 from .graph import dependents as graph_dependents
 from .lint import lint as lint_rules
@@ -147,6 +148,28 @@ def status(*names: str, platform: str | None = None, config=CONFIG) -> dict:
         if key == "platform" or len(counts) > 1:
             summary[key] = dict(sorted(counts.items()))
     return {"channel": config.channels[0], "packages": packages, "summary": summary}
+
+
+def bump(*names: str, config=CONFIG, dry_run: bool = False) -> list[dict]:
+    """Update recipes to the newest released version of their source.
+
+    `names`: package names or folders with recipes (default: all recipes).
+    One entry per recipe: its `status` (updated, up to date, skipped, unknown),
+    the `current` version, the `latest` one and the `version` it was updated
+    to, and the `reason` when it was skipped or the newest version is not
+    known. Only the recipe files are changed; nothing is committed. See
+    `emforge/bump.py` for what a recipe can say about its updates.
+    """
+    config, outputs, graph = _load(config, None)
+    wanted = set(build_order(graph, _package_names(config, outputs, names) or None))
+    recipes = {}
+    for output in outputs:
+        if output.name in wanted:
+            recipes.setdefault(output.recipe_dir, []).append(output)
+    runner = Runner(dry_run)
+    with ThreadPoolExecutor() as pool:
+        results = list(pool.map(lambda group: bump_recipe(config, runner, group), recipes.values()))
+    return [r | {"recipe": os.path.relpath(r["recipe"], config.root)} for r in sorted(results, key=lambda r: r["recipe"])]
 
 
 def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None:
