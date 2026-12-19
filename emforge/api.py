@@ -249,12 +249,17 @@ def build(
 
     # A recipe builds all its packages at once, once per platform: recipes are
     # ordered so that each comes after everything any of its packages needs.
-    recipe_of = {output.name: output.recipe_dir for output in outputs}
+    # Several recipes may produce one name (r-base 4.5 and 4.6): they are
+    # ordered together.
+    dirs = {}
+    for output in outputs:
+        dirs.setdefault(output.name, set()).add(output.recipe_dir)
+    recipes_of = {name: tuple(sorted(found)) for name, found in dirs.items()}
     recipes = []
-    for recipe_dir in build_order(graph, selected, group=recipe_of):
+    for recipe_dirs in build_order(graph, selected, group=recipes_of):
         for output in outputs:
             key = (output.recipe_dir, output.build_for)
-            if output.recipe_dir == recipe_dir and output.name in selected and key not in recipes:
+            if output.recipe_dir in recipe_dirs and output.name in selected and key not in recipes:
                 recipes.append(key)
     # After a failure (keep_going) nothing that needs a failed package is
     # built, for tests included. A failed wasm build only stops builds for
