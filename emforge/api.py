@@ -281,7 +281,11 @@ def build(
         except Error as error:
             print(error, file=sys.stderr)
             entry["status"] = "failed"
-            entry["log_tail"] = log.read_text().splitlines()[-50:]
+            # the last lines before rattler-build's own closing words (how to
+            # run the script by hand, twice): those say what went wrong
+            lines = log.read_text().splitlines()
+            end = next((i for i, line in enumerate(lines) if "Script failed with status" in line), len(lines))
+            entry["log_tail"] = lines[max(0, end - 50) : end]
             stopped = not keep_going
             needs = set().union(recipe_names, *(nx.descendants(graph, name) for name in recipe_names))
             broken.setdefault(build_for, set()).update(needs)
