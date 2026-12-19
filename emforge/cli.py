@@ -122,6 +122,8 @@ def build(
     platform: str | None = None,
     keep_going: bool = False,
     extra: Annotated[list[str], Parameter(name="--extra", allow_leading_hyphen=True)] = [],
+    upload: list[str] = [],
+    attestation: bool = False,
     common: Common = Common(),
 ):
     """Build packages in dependency order; exits with code 1 if a build failed.
@@ -144,8 +146,18 @@ def build(
         (default: stop at the first failure).
     extra
         Extra argument passed to rattler-build; repeat for several.
+    upload
+        Upload the packages of each recipe as soon as it is built, after the
+        checks of `verify`: `all`, or the platform folders to upload, e.g.
+        osx-arm64; repeat for several. A package with a problem is not
+        uploaded and its build counts as failed.
+    attestation
+        With --upload: generate a sigstore attestation; only works in CI with
+        trusted publishing.
     """
     result = api.build(
+        upload=upload,
+        attestation=attestation,
         *names,
         since=since,
         with_dependents=with_dependents,
@@ -160,7 +172,10 @@ def build(
         line = f"{b['status']}: {b['where']}"
         if "log" in b:
             line += f", {b['seconds']} s, {len(b['packages'])} package(s), log: {b['log']}"
+        if "uploaded" in b:
+            line += f", uploaded: {len(b['uploaded'])}"
         lines.append(line)
+        lines += [f"  {p['package']}: [{p['rule']}] {p['message']}" for p in b.get("problems", [])]
     _emit(common, result, lines or ["nothing to build"])
     if result["failed"]:
         raise SystemExit(1)

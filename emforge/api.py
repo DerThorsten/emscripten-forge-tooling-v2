@@ -173,6 +173,19 @@ def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None
                     index.unlink()
 
 
+def _upload_files(config, runner: Runner, packages: list[Path], attestation: bool) -> tuple[list[Path], list[Path]]:
+    """Upload the package files the channel does not have: (uploaded, already there)."""
+    # (`build` copies packages from the channel into the output folder)
+    with ThreadPoolExecutor() as pool:
+        there = list(pool.map(lambda p: _on_channel(config, p.parent.name, p.name), packages))
+    existing = [p for p, on_channel in zip(packages, there) if on_channel]
+    packages = [p for p, on_channel in zip(packages, there) if not on_channel]
+    for package in packages:
+        cmd = [config.rattler_build, "upload", "prefix", "--skip-existing", "--channel", config.upload_channel]
+        runner.run(cmd + (["--generate-attestation"] if attestation else []) + [str(package)])
+    return packages, existing
+
+
 def build(
     *names: str,
     since: str | None = None,
@@ -180,10 +193,17 @@ def build(
     platform: str | None = None,
     keep_going: bool = False,
     extra: list[str] = (),
+    upload: list[str] = (),
+    attestation: bool = False,
     config=CONFIG,
     dry_run: bool = False,
 ) -> dict:
     """Build packages in dependency order.
+
+    `upload`: platform folders (or `all`); the packages of each recipe build
+    for them are checked (as `verify` does) and uploaded as soon as that build
+    is done, with `attestation` as for `upload`. A package with a problem is
+    not uploaded and its build counts as failed.
 
     `names`: package names, or folders with recipes. `since`: also every package whose recipe changed between this git ref and
     HEAD. `with_dependents`: also everything that needs the selected packages.
@@ -242,12 +262,25 @@ def build(
             stopped = not keep_going
             needs = set().union(recipe_names, *(nx.descendants(graph, name) for name in recipe_names))
             broken.setdefault(build_for, set()).update(needs)
+        files = [config.output_dir / o.platform / _file_name(o) for o in mine]
         if not dry_run:
             entry["seconds"] = round(time.time() - start)
             entry["log"] = str(log)
             # what this build wrote; the rest was there already (--skip-existing) or failed
-            files = [config.output_dir / o.platform / _file_name(o) for o in mine]
-            entry["packages"] = sorted(f"{f.parent.name}/{f.name}" for f in files if f.exists() and f.stat().st_mtime >= start)
+            files = [f for f in files if f.exists() and f.stat().st_mtime >= start]
+            entry["packages"] = sorted(f"{f.parent.name}/{f.name}" for f in files)
+        if upload and entry["status"] != "failed":
+            # right away, so that a later failure or a long build does not hold it back
+            files = [f for f in files if "all" in upload or f.parent.name in upload]
+            problems = [] if dry_run else verify_rules({f"{f.parent.name}/{f.name}": read_package(f) for f in files})
+            if problems:
+                print("\n".join(f"error: {p['package']}: [{p['rule']}] {p['message']}" for p in problems), file=sys.stderr)
+                entry["status"], entry["problems"] = "failed", problems
+                stopped = not keep_going
+                broken.setdefault(build_for, set()).update(recipe_names, *(nx.descendants(graph, name) for name in recipe_names))
+            else:
+                uploaded, _ = _upload_files(config, runner, files, attestation)
+                entry["uploaded"] = [f"{f.parent.name}/{f.name}" for f in uploaded]
     return {
         "packages": ordered,
         # CI uses this to decide which machines are needed at all.
@@ -340,12 +373,5 @@ def upload(*subdirs: str, attestation: bool = False, config=CONFIG, dry_run: boo
     # output/broken: where rattler-build moves a package whose test failed)
     packages = sorted(config.output_dir.glob("*/*.conda"))
     packages = [p for p in packages if p.parent.name != "broken" and (not subdirs or p.parent.name in subdirs)]
-    # (`build` copies packages from the channel into the output folder)
-    with ThreadPoolExecutor() as pool:
-        there = list(pool.map(lambda p: _on_channel(config, p.parent.name, p.name), packages))
-    existing = [p for p, on_channel in zip(packages, there) if on_channel]
-    packages = [p for p, on_channel in zip(packages, there) if not on_channel]
-    for package in packages:
-        cmd = [config.rattler_build, "upload", "prefix", "--skip-existing", "--channel", config.upload_channel]
-        runner.run(cmd + (["--generate-attestation"] if attestation else []) + [str(package)])
+    packages, existing = _upload_files(config, runner, packages, attestation)
     return {"channel": config.upload_channel, "packages": [str(p) for p in packages], "existing": [str(p) for p in existing]}

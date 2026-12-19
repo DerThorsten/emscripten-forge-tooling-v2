@@ -86,6 +86,10 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
   log file `output/logs/<recipe folder>-<platform>.log`; a failed one also
   has the last 50 lines of the log (`log_tail`). The log is still shown, on
   stderr.
+- `build --upload <platform folder or all>` checks (as `verify` does) and
+  uploads the packages of each recipe as soon as it is built, so a long or
+  failing build later in the run does not hold them back. A package with a
+  problem is not uploaded and its build counts as failed.
 - `upload` asks the channel for each file first and uploads only what is
   not there; it reports both lists (`packages`, `existing`).
 - `build` does not pass `--skip-existing` on its own; the workflows do, with

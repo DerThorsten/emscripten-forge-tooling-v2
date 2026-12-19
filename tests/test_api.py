@@ -38,6 +38,23 @@ def test_status_asks_the_channel(config, tmp_path):
     assert result["summary"]["platform"] == {first["platform"]: [1, len(result["packages"])]}
 
 
+def test_build_uploads_after_each_recipe(config, tmp_path):
+    config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", (tmp_path / "channel").as_uri()))
+
+    def uploads(*platforms):
+        result = emforge.build("liba", "pkgc", platform="emscripten-wasm32", upload=platforms, dry_run=True, config=config)
+        return [Path(c[-1]).parent.name for c in result["commands"] if c[1] == "upload"], result
+
+    assert uploads()[0] == []
+    assert uploads("noarch")[0] == []
+    platforms, result = uploads("all")
+    assert platforms and set(platforms) == {"emscripten-wasm32"}
+    # each upload comes right after its build, not at the end
+    kinds = [c[1] for c in result["commands"]]
+    assert kinds[0] == "build" and kinds.index("upload") < len(kinds) - 1 - kinds[::-1].index("build")
+    assert all(b["uploaded"] for b in result["builds"])
+
+
 def test_a_folder_stands_for_its_recipes(config):
     # one recipe, by its folder (the folder name is not the package name)
     folder = "recipes/recipes_wasm/group/nested/folder-name-is-not-the-package-name"
