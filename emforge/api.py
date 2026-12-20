@@ -399,11 +399,17 @@ def _delete(config, runner: Runner, package: str) -> None:
 
 def _channel_index(config, subdir: str) -> dict:
     """The index (repodata.json) of one platform folder of our channel; {} if there is none."""
+    url = f"{config.channels[0]}/{subdir}/repodata.json"
     try:
-        with open_url(f"{config.channels[0]}/{subdir}/repodata.json") as response:
+        with open_url(url) as response:
             return json.load(response)
-    except (OSError, ValueError):
+    except ValueError:  # the channel is only a name
         return {}
+    except OSError as error:
+        if getattr(error, "code", None) == 404 or isinstance(getattr(error, "reason", None), FileNotFoundError):
+            return {}
+        # (not "no packages": prune-channel would miss the pins of this folder)
+        raise Error(f"error: cannot read {url}: {error}; run the command again") from None
 
 
 def _local_packages(config, subdirs) -> list[Path]:
