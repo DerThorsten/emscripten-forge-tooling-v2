@@ -214,6 +214,36 @@ def test_upload_dry_run(repo):
     assert emforge(repo, "upload", "--dry-run") == {"channel": "test-channel", "packages": [], "existing": [str(package)]}
 
 
+def test_prune(repo):
+    local = repo / "output" / "emscripten-wasm32"
+    local.mkdir(parents=True)
+    names = [
+        "liba-1.0-habc_1.conda",  # the channel has build 2 of this variant
+        "liba-1.0-hdef_1.conda",  # another variant: only local
+        "libb-1.0-habc_0.conda",  # the channel has libb 1.1
+        "libc-2.0-habc_0.conda",  # the channel has libc 1.0 only
+        "libd-1.0-habc_3.conda",  # the same file is on the channel, not yet in its index
+    ]
+    for name in names:
+        (local / name).write_text("")
+    (local / "repodata.json").write_text("{}")
+    channel = repo.parent / "channel" / "emscripten-wasm32"
+    channel.mkdir(parents=True)
+    index = {"packages.conda": {n: {} for n in ["liba-1.0-habc_2.conda", "libb-1.1-habc_0.conda", "libc-1.0-habc_0.conda"]}}
+    (channel / "repodata.json").write_text(json.dumps(index))
+    (channel / "libd-1.0-habc_3.conda").write_text("")
+    config = repo / "emforge.toml"
+    config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", channel.parent.as_uri()))
+
+    gone = {str(local / n) for n in ["liba-1.0-habc_1.conda", "libb-1.0-habc_0.conda", "libd-1.0-habc_3.conda"]}
+    result = emforge(repo, "prune", "--dry-run")
+    assert set(result["removed"]) == gone and result["kept"] == 2
+    assert (local / "liba-1.0-habc_1.conda").exists()
+
+    emforge(repo, "prune")
+    assert sorted(p.name for p in local.iterdir()) == ["liba-1.0-hdef_1.conda", "libc-2.0-habc_0.conda"]
+
+
 def test_delete_dry_run(repo):
     result = emforge(repo, "delete", "noarch/foo-1.0-h123_0.conda", "--dry-run")
     assert result == {"channel": "test-channel", "packages": ["noarch/foo-1.0-h123_0.conda"]}

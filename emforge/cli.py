@@ -308,6 +308,25 @@ def delete(*packages: str, common: Common = Common()):
 
 
 @app.command
+def prune(*subdirs: str, common: Common = Common()):
+    """Delete local packages the channel makes unneeded.
+
+    A package file in the output folder goes when our channel has the same
+    file, a newer build of the same variant, or a newer version. What is only
+    local stays.
+
+    Parameters
+    ----------
+    subdirs
+        Only these platform folders, e.g. emscripten-wasm32; default is all.
+    """
+    result = api.prune(*subdirs, config=common.config, dry_run=common.dry_run)
+    verb = "would delete" if common.dry_run else "deleted"
+    lines = [f"{verb} {len(result['removed'])} local package(s); {result['kept']} kept"]
+    _emit(common, result, lines + [f"  {Path(p).parent.name}/{Path(p).name}" for p in result["removed"]])
+
+
+@app.command
 def upload(*subdirs: str, attestation: bool = False, common: Common = Common()):
     """Upload the packages in the output folder to the channel.
 

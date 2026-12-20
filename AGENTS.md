@@ -62,7 +62,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `delete`, `lint`, `bump`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `prune`, `delete`, `lint`, `bump`,
 `port add`, `port status`, `port update`. Planned: building what is missing (migrations), opening pull
 requests for version updates.
 
@@ -104,6 +104,11 @@ requests for version updates.
   problem is not uploaded and its build counts as failed.
 - `upload` asks the channel for each file first and uploads only what is
   not there; it reports both lists (`packages`, `existing`).
+- `prune` deletes package files from the output folder when our channel has
+  the same file, a newer build of the same variant (same hash), or a newer
+  version of the package (compared with py-rattler). It reads the channel's
+  index (a lagging index only keeps a file longer) and asks for each file.
+  What is only local stays. Do not run it on a folder a build is using.
 - `build` does not pass `--skip-existing` on its own; the workflows do, with
   `--extra=--skip-existing=all`.
 - rattler-build runs with `RATTLER_BUILD_LOG_STYLE=plain` (no boxes around

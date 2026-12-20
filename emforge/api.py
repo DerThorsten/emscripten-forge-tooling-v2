@@ -6,6 +6,7 @@ cannot do its job. With `dry_run` everything runs except the steps that
 change something; those are in the result instead.
 """
 
+import json
 import os
 import re
 import sys
@@ -14,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import networkx as nx
+from rattler import Version
 
 from . import Error, port
 from . import config as config_module
@@ -391,6 +393,68 @@ def delete(*packages: str, config=CONFIG, dry_run: bool = False) -> dict:
     return {"channel": config.upload_channel, "packages": list(packages)}
 
 
+def _local_packages(config, subdirs) -> list[Path]:
+    # (only .conda: output/src_cache holds downloaded sources named *.tar.bz2.
+    # output/broken: where rattler-build moves a package whose test failed)
+    packages = sorted(config.output_dir.glob("*/*.conda"))
+    return [p for p in packages if p.parent.name != "broken" and (not subdirs or p.parent.name in subdirs)]
+
+
+def _split(file_name: str) -> tuple[str, str, str, int]:
+    """name, version, variant hash and build number of a package file name."""
+    name, version, build = file_name.removesuffix(".conda").rsplit("-", 2)
+    variant, _, number = build.rpartition("_")
+    return name, version, variant, int(number) if number.isdigit() else 0
+
+
+def _superseded(local: str, channel_files: list[str]) -> bool:
+    """Has the channel this package file, a newer build of it, or a newer version?"""
+    name, version, variant, number = _split(local)
+    for other in channel_files:
+        other_name, other_version, other_variant, other_number = _split(other)
+        if other_name != name:
+            continue
+        if Version(other_version) > Version(version):
+            return True
+        if other_version == version and other_variant == variant and other_number >= number:
+            return True
+    return False
+
+
+def prune(*subdirs: str, config=CONFIG, dry_run: bool = False) -> dict:
+    """Delete local packages the channel makes unneeded.
+
+    A package file in the output folder is deleted when our channel has the
+    same file, a newer build of the same variant, or a newer version of the
+    package. What is only local stays. `subdirs`: only these platform folders
+    (default: all). The result lists the `removed` files and how many were
+    `kept`.
+    """
+    config = config_module.load(Path(config))
+    runner = Runner(dry_run)
+    packages = _local_packages(config, subdirs)
+    removed = []
+    for subdir in sorted({p.parent.name for p in packages}):
+        try:  # (the index lags behind uploads: that only keeps a file longer)
+            with open_url(f"{config.channels[0]}/{subdir}/repodata.json") as response:
+                index = json.load(response)
+            channel_files = list(index.get("packages.conda", {}))
+        except (OSError, ValueError):
+            channel_files = []
+        local = [p for p in packages if p.parent.name == subdir]
+        with ThreadPoolExecutor() as pool:
+            gone = list(pool.map(
+                lambda p: _superseded(p.name, channel_files) or _on_channel(config, subdir, p.name), local))
+        doomed = [p for p, g in zip(local, gone) if g]
+        for package in doomed:
+            runner.remove(package)
+        if doomed:  # the folder's index names deleted files now
+            for index_file in sorted(config.output_dir.joinpath(subdir).glob("repodata*")):
+                runner.remove(index_file)
+        removed += doomed
+    return {"removed": [str(p) for p in removed], "kept": len(packages) - len(removed)}
+
+
 def upload(*subdirs: str, attestation: bool = False, config=CONFIG, dry_run: bool = False) -> dict:
     """Upload the packages in the output folder to the channel.
 
@@ -401,9 +465,5 @@ def upload(*subdirs: str, attestation: bool = False, config=CONFIG, dry_run: boo
     """
     config = config_module.load(Path(config))
     runner = Runner(dry_run)
-    # (only .conda: output/src_cache holds downloaded sources named *.tar.bz2.
-    # output/broken: where rattler-build moves a package whose test failed)
-    packages = sorted(config.output_dir.glob("*/*.conda"))
-    packages = [p for p in packages if p.parent.name != "broken" and (not subdirs or p.parent.name in subdirs)]
-    packages, existing = _upload_files(config, runner, packages, attestation)
+    packages, existing = _upload_files(config, runner, _local_packages(config, subdirs), attestation)
     return {"channel": config.upload_channel, "packages": [str(p) for p in packages], "existing": [str(p) for p in existing]}

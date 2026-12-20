@@ -39,6 +39,14 @@ class Runner:
         with open_url(url) as response:
             path.write_bytes(response.read())
 
+    def remove(self, path) -> None:
+        """Delete the local file `path`. Skipped in dry-run."""
+        self.recorded.append(["remove", str(path)])
+        if self.dry_run:
+            print("dry-run: remove", path, file=sys.stderr)
+            return
+        path.unlink()
+
     def run(self, cmd: list[str], cwd=None, log=None) -> None:
         """Run a command that changes something. Skipped in dry-run.
 

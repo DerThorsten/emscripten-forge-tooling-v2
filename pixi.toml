@@ -11,6 +11,7 @@ cyclopts = ">=5"
 networkx = ">=3"
 git = "*"
 pytest = "*"
+py-rattler = ">=0.15"
 
 [pypi-dependencies]
 emforge = { path = ".", editable = true }
