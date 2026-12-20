@@ -62,7 +62,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `prune`, `delete`, `lint`, `bump`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `prune`, `prune-channel`, `delete`, `lint`, `bump`,
 `port add`, `port status`, `port update`. Planned: building what is missing (migrations), opening pull
 requests for version updates.
 
@@ -109,6 +109,21 @@ requests for version updates.
   version of the package (compared with py-rattler). It reads the channel's
   index (a lagging index only keeps a file longer) and asks for each file.
   What is only local stays. Do not run it on a folder a build is using.
+- `prune-channel` deletes old builds from the channel (through `delete`, one
+  call per file). Builds are grouped by platform folder, name, version and
+  tag: the build string without its hash (`h` + 7 hex digits) and build
+  number token (`py314h233c046_13` -> `py314`, `h_3dee405_9_cp314` ->
+  `cp314`); the hash is left out because a recipe that pins a sibling output
+  exactly (pyjs-dev) gets a new hash with every build. The highest build
+  number N stays in all its variants (hashes). A lower build number goes only
+  if N exists in at least as many variants; otherwise it stays (`partial`:
+  the new build is not done for every variant yet). An older build also
+  stays if a staying package pins it: a `depends` entry matches it but no
+  build N (py-rattler `MatchSpec`), repeated until nothing changes. It reads the indexes of the
+  wasm platforms in the config, `noarch` and the usual native folders. It is
+  a command of its own, not an option of `prune`: it deletes on the channel
+  (cannot be undone), has other arguments (`--name`) and another result
+  (`deleted`, `required` with the package that requires each).
 - `build` does not pass `--skip-existing` on its own; the workflows do, with
   `--extra=--skip-existing=all`.
 - rattler-build runs with `RATTLER_BUILD_LOG_STYLE=plain` (no boxes around

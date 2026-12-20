@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import networkx as nx
-from rattler import Version
+from rattler import BuildString, MatchSpec, PackageRecord, Version
 
 from . import Error, port
 from . import config as config_module
@@ -389,8 +389,21 @@ def delete(*packages: str, config=CONFIG, dry_run: bool = False) -> dict:
         if package.count("/") != 1 or not package.endswith((".conda", ".tar.bz2")):
             raise Error(f"error: {package} is not <platform folder>/<file name>, e.g. noarch/foo-1.0-h123_0.conda")
     for package in packages:
-        runner.run([sys.executable, "-m", "emforge.prefix", config.upload_channel, package])
+        _delete(config, runner, package)
     return {"channel": config.upload_channel, "packages": list(packages)}
+
+
+def _delete(config, runner: Runner, package: str) -> None:
+    runner.run([sys.executable, "-m", "emforge.prefix", config.upload_channel, package])
+
+
+def _channel_index(config, subdir: str) -> dict:
+    """The index (repodata.json) of one platform folder of our channel; {} if there is none."""
+    try:
+        with open_url(f"{config.channels[0]}/{subdir}/repodata.json") as response:
+            return json.load(response)
+    except (OSError, ValueError):
+        return {}
 
 
 def _local_packages(config, subdirs) -> list[Path]:
@@ -435,12 +448,8 @@ def prune(*subdirs: str, config=CONFIG, dry_run: bool = False) -> dict:
     packages = _local_packages(config, subdirs)
     removed = []
     for subdir in sorted({p.parent.name for p in packages}):
-        try:  # (the index lags behind uploads: that only keeps a file longer)
-            with open_url(f"{config.channels[0]}/{subdir}/repodata.json") as response:
-                index = json.load(response)
-            channel_files = list(index.get("packages.conda", {}))
-        except (OSError, ValueError):
-            channel_files = []
+        # (the index lags behind uploads: that only keeps a file longer)
+        channel_files = list(_channel_index(config, subdir).get("packages.conda", {}))
         local = [p for p in packages if p.parent.name == subdir]
         with ThreadPoolExecutor() as pool:
             gone = list(pool.map(
@@ -453,6 +462,87 @@ def prune(*subdirs: str, config=CONFIG, dry_run: bool = False) -> dict:
                 runner.remove(index_file)
         removed += doomed
     return {"removed": [str(p) for p in removed], "kept": len(packages) - len(removed)}
+
+
+NATIVE_SUBDIRS = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64", "win-64"]
+
+
+def prune_channel(*subdirs: str, names: list[str] | None = None, config=CONFIG, dry_run: bool = False) -> dict:
+    """Delete the builds on our channel that a newer build of them replaces. This cannot be undone.
+
+    Packages are grouped per platform folder, name, version and tag (the build
+    string without its hash and build number: `py314h233c046_13` -> `py314`).
+    In a group the highest build number N stays, in every variant (hash). A
+    lower build number goes only if N exists in at least as many variants;
+    otherwise it stays (`partial`: the new build is not done for all
+    variants). An older build stays too if a package that stays requires it:
+    one of its `depends` matches the older build but no build N of its group
+    (an exact pin). `subdirs`, `names`: only delete in these platform folders
+    and of these packages (default: all). The result lists what is `deleted`,
+    what stays as `partial`, and what stays because it is `required` (and by
+    which package).
+    """
+    config = config_module.load(Path(config))
+    runner = Runner(dry_run)
+    platforms = {p for d in config.recipe_dirs for p in d.platforms}
+    records = []  # every folder: a pin may cross folders
+    for subdir in sorted(platforms | {"noarch", *NATIVE_SUBDIRS}):
+        index = _channel_index(config, subdir)
+        for file_name, r in {**index.get("packages", {}), **index.get("packages.conda", {})}.items():
+            build = r["build"].split("_")  # the build number is one token of it, mostly the last
+            if str(r["build_number"]) in build:
+                build.pop(len(build) - 1 - build[::-1].index(str(r["build_number"])))
+            build = "_".join(build)
+            variant = re.search(r"h_?[0-9a-f]{7}(?![0-9a-f])", build)
+            tag = re.sub(r"_+", "_", build.replace(variant[0], "") if variant else build).strip("_")
+            record = PackageRecord(r["name"], r["version"], BuildString(r["build"]), r["build_number"], subdir)
+            records.append((f"{subdir}/{file_name}", record, r.get("depends", []),
+                            (subdir, r["name"], r["version"], tag), variant[0] if variant else ""))
+
+    variants: dict[tuple, dict[int, set]] = {}  # group -> build number -> hashes
+    for _, record, _, group, variant in records:
+        variants.setdefault(group, {}).setdefault(record.build_number, set()).add(variant)
+    newest = {group: max(numbers) for group, numbers in variants.items()}
+    newest_records: dict[tuple, list] = {}
+    old, partial = {}, []
+    for file, record, depends, group, _ in records:
+        n, m = newest[group], record.build_number
+        if m == n:
+            newest_records.setdefault(group, []).append(record)
+        elif len(variants[group][n]) < len(variants[group][m]):
+            partial.append(file)
+        else:
+            old[file] = (record, depends, group)
+    old_by_name: dict[str, list[str]] = {}
+    for file, (record, _, _) in old.items():
+        old_by_name.setdefault(record.name.normalized, []).append(file)
+
+    required = {}  # old file -> the file that requires it
+    todo = [(file, depends) for file, _, depends, _, _ in records if file not in old]
+    while todo:
+        file, depends = todo.pop()
+        for spec in map(MatchSpec, depends):
+            for other in old_by_name.get(spec.name.normalized, []):
+                record, other_depends, group = old[other]
+                if other in required or group[0] not in (file.split("/")[0], "noarch"):
+                    continue
+                if spec.matches(record) and not any(spec.matches(n) for n in newest_records[group]):
+                    required[other] = file
+                    todo.append((other, other_depends))
+
+    def wanted(file):
+        subdir, file_name = file.split("/")
+        return (not subdirs or subdir in subdirs) and (not names or file_name.rsplit("-", 2)[0] in names)
+
+    deleted = sorted(f for f in old if f not in required and wanted(f))
+    for file in deleted:
+        _delete(config, runner, file)
+    return {
+        "channel": config.upload_channel,
+        "deleted": deleted,
+        "partial": sorted(f for f in partial if wanted(f)),
+        "required": [{"package": f, "by": required[f]} for f in sorted(required) if wanted(f)],
+    }
 
 
 def upload(*subdirs: str, attestation: bool = False, config=CONFIG, dry_run: bool = False) -> dict:

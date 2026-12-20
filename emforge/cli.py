@@ -326,6 +326,33 @@ def prune(*subdirs: str, common: Common = Common()):
     _emit(common, result, lines + [f"  {Path(p).parent.name}/{Path(p).name}" for p in result["removed"]])
 
 
+@app.command(name="prune-channel")
+def prune_channel(*subdirs: str, name: list[str] | None = None, common: Common = Common()):
+    """Delete the builds on the channel that a newer build replaces. This cannot be undone.
+
+    Of each package, version and tag (the build string without hash and build
+    number, e.g. py314) in a platform folder the highest build number stays. An
+    older build stays if the highest exists in fewer variants (hashes) than it,
+    or if a staying package pins it exactly. Try it with --dry-run first.
+
+    Parameters
+    ----------
+    subdirs
+        Only delete in these platform folders, e.g. emscripten-wasm32; default is all.
+    name
+        Only delete builds of this package; may be given more than once.
+    """
+    result = api.prune_channel(*subdirs, names=name, config=common.config, dry_run=common.dry_run)
+    verb = "would delete" if common.dry_run else "deleted"
+    lines = [f"{verb} {len(result['deleted'])} package(s) from {result['channel']}; older builds kept: "
+             f"{len(result['partial'])} because the newest is not built for all variants, "
+             f"{len(result['required'])} because a package requires them"]
+    lines += [f"  {p}" for p in result["deleted"]]
+    lines += [f"  kept {p} (newest build not in all variants)" for p in result["partial"]]
+    lines += [f"  kept {r['package']} (required by {r['by']})" for r in result["required"]]
+    _emit(common, result, lines)
+
+
 @app.command
 def upload(*subdirs: str, attestation: bool = False, common: Common = Common()):
     """Upload the packages in the output folder to the channel.

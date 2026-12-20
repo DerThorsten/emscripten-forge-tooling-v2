@@ -244,6 +244,65 @@ def test_prune(repo):
     assert sorted(p.name for p in local.iterdir()) == ["liba-1.0-hdef_1.conda", "libc-2.0-habc_0.conda"]
 
 
+def test_prune_channel_dry_run(repo):
+    def record(name, version, build, depends=()):
+        return f"{name}-{version}-{build}.conda", {
+            "name": name, "version": version, "build": build,
+            "build_number": int(next(t for t in reversed(build.split("_")) if t.isdigit())), "depends": list(depends)}
+
+    wasm = dict([
+        record("liba", "1.0", "py314h1111111_0", ["libe ==1.0 py314h5555555_0"]),  # older: goes, its pin keeps nothing
+        record("liba", "1.0", "py314h1111111_1"),  # older: goes
+        record("liba", "1.0", "py314h1111111_2"),  # newest: stays
+        record("liba", "1.0", "py315h2222222_0"),  # another tag (Python): stays
+        record("liba", "0.9", "py314h1111111_0"),  # another version: stays
+        record("python", "3.14.0", "h_3dee405_9_cp314"),  # older: goes
+        record("python", "3.14.0", "h_3dee405_10_cp314"),
+        # build 2 exists for one variant only: both variants of build 1 stay
+        record("libt", "1.0", "h0000001_1"),
+        record("libt", "1.0", "h0000002_1"),
+        record("libt", "1.0", "h0000001_2"),
+        # the hash changes with every build (it pins a sibling exactly): older builds go
+        record("libpd", "1.0", "py314haaaaaaa_1", ["libp ==1.0 py314hbbbbbbb_1"]),
+        record("libpd", "1.0", "py314hccccccc_2", ["libp ==1.0 py314hbbbbbbb_2"]),
+        record("libp", "1.0", "py314hbbbbbbb_1"),
+        record("libp", "1.0", "py314hbbbbbbb_2"),
+        record("libb", "1.0", "h0b0b0b0_0", ["libd 1.0 h0d0d0d0_0"]),  # older, but libc pins it: stays
+        record("libb", "1.0", "h0b0b0b0_1"),
+        record("libc", "1.0", "h0c0c0c0_0", ["libb ==1.0 h0b0b0b0_0", "liba >=1.0", "libn 1.0 pyh0e0e0e0_0"]),
+        record("libd", "1.0", "h0d0d0d0_0"),  # older, but the kept libb pins it: stays
+        record("libd", "1.0", "h0d0d0d0_1"),
+        record("libe", "1.0", "py314h5555555_0"),  # older: goes
+        record("libe", "1.0", "py314h5555555_1"),
+    ])
+    noarch = dict([record("libn", "1.0", "pyh0e0e0e0_0"), record("libn", "1.0", "pyh0e0e0e0_1")])  # pinned from wasm32
+    channel = repo.parent / "channel"
+    for subdir, packages in [("emscripten-wasm32", wasm), ("noarch", noarch)]:
+        (channel / subdir).mkdir(parents=True)
+        (channel / subdir / "repodata.json").write_text(json.dumps({"packages.conda": packages}))
+    config = repo / "emforge.toml"
+    config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", channel.as_uri()))
+
+    result = emforge(repo, "prune-channel", "--dry-run")
+    w = "emscripten-wasm32/"
+    assert result == {
+        "channel": "test-channel",
+        "deleted": [w + "liba-1.0-py314h1111111_0.conda", w + "liba-1.0-py314h1111111_1.conda",
+                    w + "libe-1.0-py314h5555555_0.conda", w + "libp-1.0-py314hbbbbbbb_1.conda",
+                    w + "libpd-1.0-py314haaaaaaa_1.conda", w + "python-3.14.0-h_3dee405_9_cp314.conda"],
+        "partial": [w + "libt-1.0-h0000001_1.conda", w + "libt-1.0-h0000002_1.conda"],
+        "required": [
+            {"package": w + "libb-1.0-h0b0b0b0_0.conda", "by": w + "libc-1.0-h0c0c0c0_0.conda"},
+            {"package": w + "libd-1.0-h0d0d0d0_0.conda", "by": w + "libb-1.0-h0b0b0b0_0.conda"},
+            {"package": "noarch/libn-1.0-pyh0e0e0e0_0.conda", "by": w + "libc-1.0-h0c0c0c0_0.conda"},
+        ],
+    }
+    assert emforge(repo, "prune-channel", "--name", "python", "--dry-run")["deleted"] == [w + "python-3.14.0-h_3dee405_9_cp314.conda"]
+    assert emforge(repo, "prune-channel", "noarch", "--dry-run") == {
+        "channel": "test-channel", "deleted": [], "partial": [],
+        "required": [{"package": "noarch/libn-1.0-pyh0e0e0e0_0.conda", "by": w + "libc-1.0-h0c0c0c0_0.conda"}]}
+
+
 def test_delete_dry_run(repo):
     result = emforge(repo, "delete", "noarch/foo-1.0-h123_0.conda", "--dry-run")
     assert result == {"channel": "test-channel", "packages": ["noarch/foo-1.0-h123_0.conda"]}

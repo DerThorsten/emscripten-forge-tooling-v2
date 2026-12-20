@@ -21,6 +21,7 @@ from .api import (  # noqa: E402  (Error has to exist first)
     port_status,
     port_update,
     prune,
+    prune_channel,
     status,
     upload,
     verify,
