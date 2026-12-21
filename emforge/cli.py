@@ -257,10 +257,26 @@ def port_add(source: str, *, to: str | None = None, ref: str | None = None, comm
 
 
 @port_app.command(name="status")
-def port_status(*, common: Common = Common()):
-    """Show ported recipes that changed in the old repo, and old recipes not ported yet."""
-    result = api.port_status(config=common.config)
-    lines = [f"changed in the old repo: {dest}" for dest in result["changed"]]
+def port_status(*, easy: bool = False, common: Common = Common()):
+    """Show ported recipes that changed in the old repo, and old recipes not ported yet.
+
+    Parameters
+    ----------
+    easy
+        Also rank the old recipes not ported yet, easiest first, each with
+        its reasons: ready (everything of ours it needs is ported) or what
+        it needs, tests, compiled code, Fortran, Rust, patches, length of
+        the build scripts, number of outputs. Renders all recipes.
+    """
+    result = api.port_status(easy=easy, config=common.config)
+    lines = []
+    for r in result.get("easy", []):
+        why = ", ".join(r["reasons"]) if r["ready"] else "needs " + ", ".join(r["needs"]) if r["needs"] else r["reasons"][0]
+        lines.append(f"{'ready' if r['ready'] else 'blocked':7} {r['score']:4} {r['recipe']}: {why}")
+    if "easy" in result:
+        ready = sum(r["ready"] for r in result["easy"])
+        lines.append(f"{ready} ready, {len(result['easy']) - ready} blocked")
+    lines += [f"changed in the old repo: {dest}" for dest in result["changed"]]
     lines.append(f"{result['up_to_date']} ported recipe(s) up to date, {len(result['unported'])} not ported yet")
     if result["changed"]:
         lines.append("next: emforge port update --all")
@@ -295,7 +311,15 @@ def port_update(*recipes: str, all: bool = False, ref: str | None = None, common
 
 
 @port_app.command(name="try")
-def port_try(*names: str, limit: int | None = None, keep: bool = False, platform: str | None = None, common: Common = Common()):
+def port_try(
+    *names: str,
+    limit: int | None = None,
+    offset: int = 0,
+    easy: bool = False,
+    keep: bool = False,
+    platform: str | None = None,
+    common: Common = Common(),
+):
     """Port old recipes unchanged, build them and keep the ones that pass.
 
     Copies the recipes in (as `port add`), builds them in dependency order
@@ -313,13 +337,20 @@ def port_try(*names: str, limit: int | None = None, keep: bool = False, platform
         Old recipes not ported yet: folders of the old repo (a folder stands
         for every such recipe in it) or package names; default is all.
     limit
-        Only the first N recipes, in build order.
+        Only the first N recipes, in build order (with --easy: easiest first).
+    offset
+        Skip the first K recipes before --limit, wrapping around at the end
+        (K modulo their number). A scheduled run passes run number * limit,
+        so recipes that failed last time do not come first again.
+    easy
+        Only the recipes that are ready and have tests, easiest first, as
+        `emforge port status --easy` ranks them.
     keep
         Keep the recipes that did not pass (and their packages), to fix them.
     platform
         As for `build`: build the wasm packages for this platform only.
     """
-    result = api.port_try(*names, limit=limit, keep=keep, platform=platform, config=common.config, dry_run=common.dry_run)
+    result = api.port_try(*names, limit=limit, offset=offset, easy=easy, keep=keep, platform=platform, config=common.config, dry_run=common.dry_run)
     lines = []
     for r in result["recipes"]:
         line = f"{r['status']:9} {r['recipe']}"

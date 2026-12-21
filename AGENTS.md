@@ -89,7 +89,21 @@ requests for version updates.
   (folder, ported.json entry, the packages its builds wrote, the output
   index) unless `--keep`. Exits with code 1 if a recipe did not pass, as
   `build --keep-going` does. It does not upload or commit; nothing records
-  what failed.
+  what failed. `--easy`: only recipes that are ready and have tests,
+  easiest first, as `port status --easy` ranks them. `--offset K`: skip the
+  first K of the selection (with or without `--easy`) before `--limit`,
+  wrapping around (K modulo their number); a scheduled run passes run
+  number * limit, so recipes that failed last time (still unported, so
+  first again) do not block every run.
+
+- `port status --easy` renders the recipes here and the unported old ones
+  (as `port try` does) and ranks the old ones: ready first (every package
+  of ours it needs is produced by a recipe here; else `needs` names what
+  only old recipes produce; one that does not render is blocked), then by
+  a score with one reason per rule (`_ease` in `api.py`): no tests +100,
+  compiled code +3, Fortran +10, Rust +10, 2 per patch, 1 per 20 lines of
+  `*.sh`/`*.bat`, 1 per extra output. Nothing is stored. "Ready" only
+  looks at the recipes, not at whether their packages are on the channel.
 
 - `status` renders the recipes, asks the channel for every package file and
   reports what is missing; it also counts per platform and per value of each

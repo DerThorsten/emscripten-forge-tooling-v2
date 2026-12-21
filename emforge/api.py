@@ -363,58 +363,42 @@ def port_add(source: str, to: str | None = None, *, ref: str | None = None, conf
     return port.add(_port_config(config, ref), source, to, dry_run)
 
 
-def port_status(*, config=CONFIG) -> dict:
-    """Ported recipes that changed in the old repo, and old recipes not ported yet."""
-    return port.status(config_module.load(Path(config)))
+def port_status(*, easy: bool = False, config=CONFIG) -> dict:
+    """Ported recipes that changed in the old repo, and old recipes not ported yet.
 
-
-def port_update(*recipes: str, all: bool = False, ref: str | None = None, config=CONFIG, dry_run: bool = False) -> list[dict]:
-    """Merge what changed in the old repo into ported recipes; changes made here are kept.
-
-    One result per recipe; files that cannot be merged cleanly get conflict
-    markers and are listed in `conflicts`. `all`: every ported recipe that
-    changed in the old repo.
+    `easy`: also rank the old recipes that `build` would build (below a recipe
+    folder of emforge.toml), easiest first, in `easy`: one entry per recipe
+    with its `packages`, `ready` (everything of ours it needs is ported; else
+    `needs` names what only old recipes produce), `score` (lower is easier)
+    and the `reasons` for it. See `_ease` for the rules.
     """
-    config = _port_config(config, ref)
-    return [port.update(config, dest, dry_run) for dest in (port.status(config)["changed"] if all else recipes)]
+    if not easy:
+        return port.status(config_module.load(Path(config)))
+    config, outputs, _ = _load(config, None)
+    return port.status(config) | {"easy": _rank(outputs, *_old_recipes(config, outputs, None))}
 
 
-def port_try(
-    *names: str, limit: int | None = None, keep: bool = False, platform: str | None = None, config=CONFIG, dry_run: bool = False
-) -> dict:
-    """Port old recipes unchanged, build them and keep the ones that pass.
+def _old_recipes(config, outputs: list[Output], platform: str | None):
+    """Render the old recipes not ported yet that `build` would build.
 
-    `names`: old recipes not ported yet, as folders of the old repo (a folder
-    stands for every such recipe in it) or package names (default: all).
-    `limit`: only the first that many recipes, in build order. The recipes are
-    copied in (`port add`) and built with `build --keep-going` (so `platform`
-    as for `build`). One entry per recipe in `recipes`, in build order, with
-    its `status`:
-    passed (built, and every package has tests, which ran), untested (built,
-    but a package has no tests), failed (`builds` has its log and `log_tail`;
-    `error` if it does not render) or not run (`needs`: the packages it needs
-    that failed, or that only old recipes outside this run produce). What did
-    not pass is taken out again (folder, ported.json and the packages it
-    built), unless `keep`; those are in `removed`. Nothing is uploaded or
-    committed. With `dry_run` the status is `would try` and nothing changes.
+    They are rendered where they are not yet: in a copy of the old repo; each
+    output's `recipe_dir` is where the recipe would go here. Returns the
+    outputs per recipe (old repo folder), the recipes that do not render
+    (with the error), their recipe folder files (`port.files_info`) and the
+    graph of all outputs, ported and old.
     """
-    path = config
-    config, outputs, _ = _load(path, platform)
-    runner = Runner(dry_run)
-    # old recipes that `build` would build: below a recipe folder of emforge.toml
     jobs = []
     for source in port.status(config)["unported"]:
         target = config.root / source
         for recipe_dir in config.recipe_dirs:
             if target.is_relative_to(recipe_dir.path) and not target.exists():
                 jobs += [(source, p) for p in recipe_dir.platforms or [None] if platform in (None, p) or p is None]
+    by_source, errors, files = {}, {}, {}
     if not jobs:
-        return {"recipes": [], "removed": []}
-
-    # render them where they are not yet: in a copy of the old repo
-    by_source, errors = {}, {}
+        return by_source, errors, files, build_graph(outputs)
     with tempfile.TemporaryDirectory() as tmp:
         port.export(config, sorted({s for s, _ in jobs}), Path(tmp))
+        files = {s: port.files_info(Path(tmp) / s) for s, _ in jobs}
 
         def job(args):
             try:
@@ -430,7 +414,99 @@ def port_try(
                 if error:
                     errors[source] = error
     new = [o for found in by_source.values() for o in found]
-    graph = build_graph(outputs + new)
+    return by_source, errors, files, build_graph(outputs + new)
+
+
+def _ease(found: list[Output], files: dict) -> list[tuple[int, str]]:
+    """How hard an old recipe is to port: (points, reason) per rule; fewer points is easier."""
+    names = {o.name for o in found}
+    build = {n for o in found for n in o.requirements["build"]}
+    host = {n for o in found for n in o.requirements["host"]}
+    keys = {k for o in found for k in o.variant}
+    fortran = "fortran_compiler" in keys or any("flang" in n for n in build)
+    rust = "rust_compiler" in keys or any("rust" in n or n.startswith("cargo") or n == "maturin" for n in build)
+    compiled = fortran or rust or bool(keys & {"c_compiler", "cxx_compiler"})
+    rules = [
+        (0, "has tests") if all(o.tests for o in found) else (100, "no tests"),
+        (0, "R package") if "r-base" in host else (0, "Python package") if "python" in host | build else None,
+        (0, "noarch") if all(o.platform == "noarch" for o in found) else (3, "compiled") if compiled else (0, "no compiled code"),
+        (10, "Fortran") if fortran else None,
+        (10, "Rust") if rust else None,
+        (2 * files["patches"], f"{files['patches']} patch(es)") if files["patches"] else (0, "no patches"),
+        (files["script_lines"] // 20, f"build scripts {files['script_lines']} lines") if files["script_lines"] else None,
+        (len(names) - 1, f"{len(names)} outputs") if len(names) > 1 else None,
+    ]
+    return [rule for rule in rules if rule]
+
+
+def _rank(outputs: list[Output], by_source: dict, errors: dict, files: dict, graph) -> list[dict]:
+    """The old recipes, ready ones first, then easiest first (see `_ease`)."""
+    old_only = {o.name for found in by_source.values() for o in found} - {o.name for o in outputs}
+    ranked = []
+    for source, found in by_source.items():
+        mine = {o.name for o in found}
+        needs = set().union(*(graph.predecessors(name) for name in mine)) & old_only - mine
+        rules = [(1000, "does not render")] if source in errors else _ease(found, files[source])
+        ranked.append({
+            "recipe": source,
+            "packages": sorted(mine),
+            "ready": not needs and source not in errors,
+            "needs": sorted(needs),
+            "score": sum(points for points, _ in rules),
+            "reasons": [reason for _, reason in rules],
+        })
+    return sorted(ranked, key=lambda r: (not r["ready"], r["score"], r["recipe"]))
+
+
+def port_update(*recipes: str, all: bool = False, ref: str | None = None, config=CONFIG, dry_run: bool = False) -> list[dict]:
+    """Merge what changed in the old repo into ported recipes; changes made here are kept.
+
+    One result per recipe; files that cannot be merged cleanly get conflict
+    markers and are listed in `conflicts`. `all`: every ported recipe that
+    changed in the old repo.
+    """
+    config = _port_config(config, ref)
+    return [port.update(config, dest, dry_run) for dest in (port.status(config)["changed"] if all else recipes)]
+
+
+def port_try(
+    *names: str,
+    limit: int | None = None,
+    offset: int = 0,
+    easy: bool = False,
+    keep: bool = False,
+    platform: str | None = None,
+    config=CONFIG,
+    dry_run: bool = False,
+) -> dict:
+    """Port old recipes unchanged, build them and keep the ones that pass.
+
+    `names`: old recipes not ported yet, as folders of the old repo (a folder
+    stands for every such recipe in it) or package names (default: all).
+    `limit`: only the first that many recipes, in build order. `easy`: only
+    the recipes that are ready and have tests, easiest first (as ranked by
+    `port_status(easy=True)`); `limit` then takes the first of those.
+    `offset`: skip the first that many before `limit`, wrapping around (any
+    number works; a scheduled run passes run number * limit, so recipes that
+    failed before do not come first every time). The recipes are
+    copied in (`port add`) and built with `build --keep-going` (so `platform`
+    as for `build`). One entry per recipe in `recipes`, in build order, with
+    its `status`:
+    passed (built, and every package has tests, which ran), untested (built,
+    but a package has no tests), failed (`builds` has its log and `log_tail`;
+    `error` if it does not render) or not run (`needs`: the packages it needs
+    that failed, or that only old recipes outside this run produce). What did
+    not pass is taken out again (folder, ported.json and the packages it
+    built), unless `keep`; those are in `removed`. Nothing is uploaded or
+    committed. With `dry_run` the status is `would try` and nothing changes.
+    """
+    path = config
+    config, outputs, _ = _load(path, platform)
+    runner = Runner(dry_run)
+    by_source, errors, files, graph = _old_recipes(config, outputs, platform)
+    if not by_source:
+        return {"recipes": [], "removed": []}
+    new = [o for found in by_source.values() for o in found]
 
     chosen = set(by_source) if not names else set()
     for name in names:
@@ -448,7 +524,14 @@ def port_try(
     ordered = []
     for group in build_order(graph, {o.name for s in chosen - set(errors) for o in by_source[s]}, group=groups):
         ordered += [s for s in map(lambda d: os.path.relpath(d, config.root), group) if s in chosen and s not in ordered]
-    ordered = (ordered + sorted(chosen & set(errors)))[:limit]
+    ordered = ordered + sorted(chosen & set(errors))
+    if easy:  # (a recipe without tests would only come out as untested)
+        ranked = _rank(outputs, by_source, errors, files, graph)
+        ordered = [r["recipe"] for r in ranked if r["ready"] and "no tests" not in r["reasons"] and r["recipe"] in chosen]
+    if offset and ordered:  # skip the first ones, wrapping around
+        offset %= len(ordered)
+        ordered = ordered[offset:] + ordered[:offset]
+    ordered = ordered[:limit]
 
     # what only old recipes outside this run produce is not there to build with
     tried = {o.name for s in ordered for o in by_source[s]}

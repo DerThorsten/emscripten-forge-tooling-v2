@@ -97,6 +97,16 @@ def export(config: Config, sources: list[str], folder: Path) -> None:
         tar.extractall(folder, filter="data")
 
 
+def files_info(folder: Path) -> dict:
+    """What the files of a recipe folder say about its build: patches, lines of build scripts."""
+    files = [f for f in folder.rglob("*") if f.is_file()]
+    scripts = [f for f in files if f.suffix in (".sh", ".bat")]
+    return {
+        "patches": sum(f.suffix in (".patch", ".diff") for f in files),
+        "script_lines": sum(len(f.read_text(errors="replace").splitlines()) for f in scripts),
+    }
+
+
 def status(config: Config) -> dict:
     """Which ported recipes changed in the old repo, and which old recipes are not ported."""
     ported = load(config)

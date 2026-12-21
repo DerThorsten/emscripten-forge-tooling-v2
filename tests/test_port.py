@@ -180,6 +180,35 @@ def test_try_keeps_what_passes(try_repos):
     assert (new / "recipes/recipes_wasm/bar/recipe.yaml").exists()
 
 
+def test_easy_ranks_ready_and_simple_first(try_repos):
+    old, new = try_repos
+    commit(old, {"recipes/recipes_wasm/foo/fix.patch": "a patch\n"})
+    status, _ = emforge(new, "status", "--easy")
+    ranked = [(r["recipe"].split("/")[-1], r["ready"], r["needs"], r["score"]) for r in status["easy"]]
+    assert ranked == [
+        ("bad", True, [], 0),
+        ("far", True, [], 0),
+        ("foo", True, [], 2),  # one patch
+        ("bar", True, [], 100),  # no tests
+        ("needsbad", False, ["bad"], 0),  # bad is not ported
+        ("needsfar", False, ["far"], 0),
+    ]
+    reasons = {r["recipe"].split("/")[-1]: r["reasons"] for r in status["easy"]}
+    assert reasons["foo"] == ["has tests", "no compiled code", "1 patch(es)", "build scripts 1 lines"]
+    assert reasons["bar"][0] == "no tests"
+    # --easy: only what is ready and has tests, easiest first
+    result, _ = emforge(new, "try", "--easy", "--dry-run")
+    assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bad", "far", "foo"]
+    result, _ = emforge(new, "try", "--easy", "--limit", "1", "--dry-run")
+    assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bad"]
+    # --offset: skip the first ones, wrapping around (3 candidates: 5 is 2)
+    result, _ = emforge(new, "try", "--easy", "--offset", "5", "--limit", "2", "--dry-run")
+    assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["foo", "bad"]
+    result, _ = emforge(new, "try", "--offset", "1", "--limit", "2", "--dry-run")  # build order: bad, bar, far, ...
+    assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bar", "far"]
+    assert not (new / "ported.json").exists() and not (new / "recipes").exists()
+
+
 def test_update_reports_conflicts(repos):
     old, new = repos
     dest = "recipes/recipes_wasm/foo"
