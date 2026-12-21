@@ -8,6 +8,7 @@ changes made here are kept.
 
 import io
 import json
+import re
 import shutil
 import subprocess
 import tarfile
@@ -64,8 +65,44 @@ def _write(path: Path, content: bytes, executable: bool) -> None:
     path.chmod(0o755 if executable else 0o644)
 
 
+def _host_python(text: str):
+    """Host requirements with `python-dev` but not `python`: add `python` before it.
+
+    The variant file pins `python`, not `python-dev`: without `python` in
+    host, host gets the newest Python, not the variant's, and the build fails
+    ("Version mismatch: host=3.15, build=3.14"). Only the plain `- python-dev`
+    line of a block `host:` list is handled; anything else is left alone.
+    """
+    lines = text.splitlines(keepends=True)
+    inserts = []
+    for i, line in enumerate(lines):
+        key = re.fullmatch(r"( *)host:\s*", line)
+        if not key:
+            continue
+        block = []
+        for other in lines[i + 1 :]:
+            stripped = other.lstrip(" ")
+            depth = len(other) - len(stripped)
+            content = stripped.strip() and not stripped.startswith("#")
+            if content and (depth < len(key[1]) or depth == len(key[1]) and not stripped.startswith("- ")):
+                break
+            block.append(other)
+        dev = next((j for j, other in enumerate(block) if re.fullmatch(r" *- python-dev *(#.*)?\s*", other)), None)
+        if dev is not None and not re.search(r"(?<![\w-])python(?![\w-])", "".join(block)):
+            inserts.append((i + 1 + dev, re.match(r" *- ", block[dev])[0] + "python\n"))
+    for at, new in reversed(inserts):
+        lines.insert(at, new)
+    if inserts:
+        return "".join(lines), "python added before python-dev in host (else host gets the newest python, not the variant's)"
+
+
+# Ad-hoc fixes for old recipes, applied by `add`: each takes the text of
+# recipe.yaml and returns (new text, reason), or None if it does not apply.
+FIXES = [_host_python]
+
+
 def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:
-    """Copy the recipe folder `source` of the old repo to `dest` here."""
+    """Copy the recipe folder `source` of the old repo to `dest` here, with the `FIXES`."""
     source = source.strip("/")
     dest = (dest or source).strip("/")
     ported = load(config)
@@ -75,11 +112,17 @@ def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:
     files = _files(config, commit, source)
     if "recipe.yaml" not in files:
         raise Error(f"error: no recipe.yaml in {source} at {_config(config).ref}; see `emforge port status`")
+    recipe, fixed = _show(config, commit, f"{source}/recipe.yaml").decode(), []
+    for fix in FIXES:
+        if found := fix(recipe):
+            recipe = found[0]
+            fixed.append(found[1])
     if not dry_run:
         for rel, executable in files.items():
-            _write(config.root / dest / rel, _show(config, commit, f"{source}/{rel}"), executable)
+            content = recipe.encode() if rel == "recipe.yaml" else _show(config, commit, f"{source}/{rel}")
+            _write(config.root / dest / rel, content, executable)
         _save(config, ported | {dest: {"source": source, "commit": commit}})
-    return {"dest": dest, "source": source, "commit": commit, "files": sorted(files)}
+    return {"dest": dest, "source": source, "commit": commit, "files": sorted(files), "fixed": fixed}
 
 
 def remove(config: Config, dest: str) -> None:

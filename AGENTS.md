@@ -63,8 +63,25 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 ## What exists
 
 Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `prune`, `prune-channel`, `delete`, `lint`, `bump`,
-`port add`, `port status`, `port update`, `port try`. Planned: building what is missing (migrations), opening pull
+`port add`, `port status`, `port update`, `port try`. Planned: opening pull
 requests for version updates.
+
+- `port add` (so also `port try`) applies the ad-hoc fixes in `FIXES` of
+  `emforge/port.py` to the copied `recipe.yaml` and reports each one that
+  applied (`fixed`, a reason per fix). A fix is a function: recipe.yaml text
+  in, (new text, reason) or None out; adding one is that function, its entry
+  in the list and a test. The first: `python` is added before a plain
+  `- python-dev` in a `host:` list without `python` (the variant file pins
+  `python`; without it host gets the newest Python and the build fails with
+  "Version mismatch: host=3.15, build=3.14"). `port update` merges 3-way, so
+  a fix stays (as a local change). `port try --dry-run` lists the fixes too.
+
+- `build --missing`: only the recipe builds (recipe and platform) with a
+  package that is not on our channel, asked as `status` does; of the named
+  packages, or of all without names and `--since`. Each build lists its
+  `missing` files. rattler-build builds every variant of a recipe, so it is
+  meant to be used with `--extra=--skip-existing=all`. This is how a
+  migration is built: change `variant.yaml`, then `build --missing`.
 
 - `bump` updates recipes to the newest released version of their source
   (version, checksums, build number back to 0), looked up at PyPI or in the

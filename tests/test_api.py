@@ -38,6 +38,31 @@ def test_status_asks_the_channel(config, tmp_path):
     assert result["summary"]["platform"] == {first["platform"]: [1, len(result["packages"])]}
 
 
+def test_build_missing(config, tmp_path):
+    config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", (tmp_path / "channel").as_uri()))
+
+    def recipes(*names, **kwargs):
+        result = emforge.build(*names, missing=True, dry_run=True, config=config, **kwargs)
+        return [(Path(b["recipe"]).name, b["platform"]) for b in result["builds"]], result
+
+    everything, _ = recipes()
+    assert ("liba", "emscripten-wasm32") in everything and ("liba", "emscripten-wasm64") in everything
+    # liba is on the channel for wasm32 (as `status` sees it): only wasm64 is left
+    status = emforge.status("liba", platform="emscripten-wasm32", config=config)
+    for package in status["packages"]:
+        folder = tmp_path / "channel" / package["platform"]
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{package['name']}-{package['version']}-{package['build_string']}.conda").touch()
+    found, result = recipes()
+    assert ("liba", "emscripten-wasm32") not in found and ("liba", "emscripten-wasm64") in found
+    assert all(b["missing"] for b in result["builds"]) and len(found) == len(everything) - 1
+    # with names and a platform: only those, and only what is missing
+    found, result = recipes("liba", "pkgc", platform="emscripten-wasm32")
+    assert found == [("pkgc", "emscripten-wasm32")] and result["packages"] == ["pkgc"]
+    assert result["builds"][0]["missing"][0].startswith("emscripten-wasm32/pkgc-")
+    assert recipes("liba", platform="emscripten-wasm32")[0] == []
+
+
 def test_build_uploads_after_each_recipe(config, tmp_path):
     config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", (tmp_path / "channel").as_uri()))
 

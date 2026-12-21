@@ -109,6 +109,41 @@ def test_update_keeps_local_changes(repos):
     assert emforge(new, "status")[0]["changed"] == []
 
 
+PYTHON_DEV = (
+    "requirements:\n  build:\n  - python\n  host:\n  - python-dev\n  - numpy\n  run:\n  - python\n"
+    "outputs:\n  - package:\n      name: x\n    requirements:\n      host:\n        - python-dev  # headers\n"
+)
+
+
+def test_add_fixes_host_python(repos):
+    old, new = repos
+    dest = "recipes/recipes_wasm/foo"
+    commit(old, {f"{dest}/recipe.yaml": RECIPE + PYTHON_DEV})
+    result, _ = emforge(new, "add", dest)
+    assert len(result["fixed"]) == 1 and "python-dev" in result["fixed"][0]
+    recipe = new / dest / "recipe.yaml"
+    assert recipe.read_text() == RECIPE + PYTHON_DEV.replace("  - python-dev\n", "  - python\n  - python-dev\n").replace(
+        "        - python-dev", "        - python\n        - python-dev")
+    # update merges later old-repo changes and keeps the fix
+    commit(old, {f"{dest}/recipe.yaml": (RECIPE + PYTHON_DEV).replace("number: 0", "number: 1")})
+    emforge(new, "update", dest)
+    assert "number: 1" in recipe.read_text() and recipe.read_text().count("- python\n") == 4
+
+
+def test_host_python_fix_leaves_the_rest_alone():
+    from emforge.port import _host_python
+
+    for text in (
+        "requirements:\n  host:\n  - python >=3.10\n  - python-dev\n",  # has python
+        "requirements:\n  host: [python-dev]\n",  # flow form
+        "requirements:\n  host:\n  - numpy\n  run:\n  - python-dev\n",  # not in host
+        "requirements:\n  host:\n    - python-dev >=3.10\n",  # not plain
+    ):
+        assert _host_python(text) is None, text
+    fixed, _ = _host_python("requirements:\n  host:\n\n    # c\n    - python-dev\n  build:\n    - python\n")
+    assert fixed == "requirements:\n  host:\n\n    # c\n    - python\n    - python-dev\n  build:\n    - python\n"
+
+
 @pytest.fixture
 def try_repos(repos, tmp_path, monkeypatch):
     """Old recipes to try: foo (tested), bar (generic-testing only: no own tests),

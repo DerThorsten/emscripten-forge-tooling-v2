@@ -120,6 +120,7 @@ def build(
     since: str | None = None,
     with_dependents: bool = False,
     platform: str | None = None,
+    missing: bool = False,
     keep_going: bool = False,
     extra: Annotated[list[str], Parameter(name="--extra", allow_leading_hyphen=True)] = [],
     upload: list[str] = [],
@@ -141,6 +142,12 @@ def build(
         Build the wasm packages for this platform only, e.g. emscripten-wasm32
         (default: wasm32 and wasm64). `native`: build no wasm packages, only
         the native ones (compilers and tools).
+    missing
+        Only build the recipes with a package that is not on the channel (what
+        `emforge status` lists as missing): of NAMES, or of all recipes.
+        rattler-build builds every variant of a recipe, so use it with
+        --extra=--skip-existing=all to skip the variants that are there.
+        With --dry-run: the recipes it would build and their missing packages.
     keep_going
         After a failed build, still build the recipes that do not need it
         (default: stop at the first failure).
@@ -162,6 +169,7 @@ def build(
         since=since,
         with_dependents=with_dependents,
         platform=platform,
+        missing=missing,
         keep_going=keep_going,
         extra=extra,
         config=common.config,
@@ -175,6 +183,7 @@ def build(
         if "uploaded" in b:
             line += f", uploaded: {len(b['uploaded'])}"
         lines.append(line)
+        lines += [f"  missing: {p}" for p in b.get("missing", [])]
         lines += [f"  {p['package']}: [{p['rule']}] {p['message']}" for p in b.get("problems", [])]
     _emit(common, result, lines or ["nothing to build"])
     if result["failed"]:
@@ -241,6 +250,9 @@ app.command(port_app)
 def port_add(source: str, *, to: str | None = None, ref: str | None = None, common: Common = Common()):
     """Copy a recipe folder from the old repo and record where it came from.
 
+    Ad-hoc fixes for old recipes are applied to the copy (e.g. `python` is
+    added next to `python-dev` in host); each one that applied is printed.
+
     Parameters
     ----------
     source
@@ -253,7 +265,8 @@ def port_add(source: str, *, to: str | None = None, ref: str | None = None, comm
     """
     result = api.port_add(source, to, ref=ref, config=common.config, dry_run=common.dry_run)
     verb = "would copy" if common.dry_run else "copied"
-    _emit(common, result, [f"{verb} {len(result['files'])} file(s) from {result['source']} to {result['dest']}"])
+    lines = [f"{verb} {len(result['files'])} file(s) from {result['source']} to {result['dest']}"]
+    _emit(common, result, lines + [f"  fixed: {reason}" for reason in result["fixed"]])
 
 
 @port_app.command(name="status")
@@ -364,6 +377,7 @@ def port_try(
         if "error" in r:
             line += ", does not render"
         lines.append(line)
+        lines += [f"  fixed: {reason}" for reason in r.get("fixed", [])]
         lines += [f"  log: {b['log']}" for b in r.get("builds", []) if b["status"] == "failed"]
     counts = {}
     for r in result["recipes"]:

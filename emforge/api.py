@@ -118,6 +118,12 @@ def _on_channel(config, platform: str, name: str) -> bool:
     return True
 
 
+def _present(config, files: list[tuple[str, str]]) -> list[bool]:
+    """`_on_channel` for many (platform folder, file name) at once."""
+    with ThreadPoolExecutor(32) as pool:
+        return list(pool.map(lambda f: _on_channel(config, *f), files))
+
+
 def status(*names: str, platform: str | None = None, config=CONFIG) -> dict:
     """What the recipes produce, and which of it is on our channel.
 
@@ -131,8 +137,7 @@ def status(*names: str, platform: str | None = None, config=CONFIG) -> dict:
     """
     packages = list_packages(*names, platform=platform, config=config)
     config = config_module.load(Path(config))
-    with ThreadPoolExecutor(32) as pool:
-        found = pool.map(lambda p: _on_channel(config, p["platform"], f"{p['name']}-{p['version']}-{p['build_string']}.conda"), packages)
+    found = _present(config, [(p["platform"], f"{p['name']}-{p['version']}-{p['build_string']}.conda") for p in packages])
     for package, on_channel in zip(packages, found):
         package["on_channel"] = on_channel
     # (top-level keys of the variant file; no YAML reader needed for that)
@@ -217,6 +222,7 @@ def build(
     since: str | None = None,
     with_dependents: bool = False,
     platform: str | None = None,
+    missing: bool = False,
     keep_going: bool = False,
     extra: list[str] = (),
     upload: list[str] = (),
@@ -234,6 +240,11 @@ def build(
     `names`: package names, or folders with recipes. `since`: also every package whose recipe changed between this git ref and
     HEAD. `with_dependents`: also everything that needs the selected packages.
     `extra`: more arguments for rattler-build.
+    `missing`: only the recipe builds with a package that is not on our
+    channel (what `status` reports as missing), of the selected packages or,
+    without names and `since`, of all; each such build lists them in
+    `missing`. rattler-build builds every variant of a recipe, so pass
+    `--skip-existing=all` in `extra` to skip the variants that are there.
     The result has one entry per recipe build in `builds`: its `status`
     (built, failed, skipped, not run), the `seconds` it took, its `log` file,
     the `packages` it wrote and, if it failed, the last lines of the log
@@ -248,6 +259,12 @@ def build(
         selected |= set(_changed_names(config, runner, outputs, since))
     if with_dependents:
         selected |= graph_dependents(graph, list(selected))
+    absent = None
+    if missing:
+        candidates = [o for o in outputs if o.name in selected or not (names or since)]
+        files = [(o.platform, _file_name(o)) for o in candidates]
+        absent = {f for f, there in zip(files, _present(config, files)) if not there}
+        selected = {o.name for o in candidates if (o.platform, _file_name(o)) in absent}
     ordered = build_order(graph, selected)
 
     # A recipe builds all its packages at once, once per platform: recipes are
@@ -273,6 +290,10 @@ def build(
         mine = [o for o in outputs if (o.recipe_dir, o.build_for) == (recipe_dir, build_for)]
         folder = os.path.relpath(recipe_dir, config.root)
         entry = {"recipe": folder, "platform": build_for or "native", "where": f"{folder} ({build_for or 'native'})"}
+        if absent is not None:
+            entry["missing"] = sorted(f"{o.platform}/{_file_name(o)}" for o in mine if (o.platform, _file_name(o)) in absent)
+            if not entry["missing"]:  # this platform has all of it
+                continue
         builds.append(entry)
         if stopped:
             entry["status"] = "not run"  # an earlier build failed
@@ -319,7 +340,7 @@ def build(
     return {
         "packages": ordered,
         # CI uses this to decide which machines are needed at all.
-        "platforms": sorted({o.platform for o in outputs if o.name in ordered}),
+        "platforms": sorted({o.platform for o in outputs if o.name in ordered and (absent is None or (o.platform, _file_name(o)) in absent)}),
         "builds": builds,
         "commands": runner.recorded,
         "failed": [b["where"] for b in builds if b["status"] == "failed"],
@@ -358,7 +379,8 @@ def port_add(source: str, to: str | None = None, *, ref: str | None = None, conf
 
     `source`: recipe folder in the old repo. `to`: folder in this repo
     (default: the same path). `ref`: git ref of the old repo to copy from
-    (default: the one in emforge.toml).
+    (default: the one in emforge.toml). The ad-hoc fixes of `port.FIXES` are
+    applied to the copied recipe.yaml; `fixed` has a reason per fix applied.
     """
     return port.add(_port_config(config, ref), source, to, dry_run)
 
@@ -490,7 +512,7 @@ def port_try(
     `offset`: skip the first that many before `limit`, wrapping around (any
     number works; a scheduled run passes run number * limit, so recipes that
     failed before do not come first every time). The recipes are
-    copied in (`port add`) and built with `build --keep-going` (so `platform`
+    copied in (`port add`, with its ad-hoc fixes: `fixed`) and built with `build --keep-going` (so `platform`
     as for `build`). One entry per recipe in `recipes`, in build order, with
     its `status`:
     passed (built, and every package has own tests, which ran), untested
@@ -552,12 +574,13 @@ def port_try(
         else:
             result["status"] = "would try"
         results.append(result)
+    to_build = [r["recipe"] for r in results if r["status"] == "would try"]
+    for result in results:
+        if result["recipe"] in to_build:
+            result["fixed"] = port.add(config, result["recipe"], None, dry_run)["fixed"]
     if dry_run:
         return {"recipes": results, "removed": [], "untested": []}
 
-    to_build = [r["recipe"] for r in results if r["status"] == "would try"]
-    for source in to_build:
-        port.add(config, source, None, False)
     folders = [str(config.root / source) for source in to_build]
     builds = build(*folders, platform=platform, keep_going=True, config=path)["builds"] if to_build else []
     tried = [r for r in results if r["recipe"] in to_build]
