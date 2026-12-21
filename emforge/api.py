@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,7 +24,7 @@ from .bump import bump as bump_recipe
 from .graph import build_graph, build_order
 from .graph import dependents as graph_dependents
 from .lint import lint as lint_rules
-from .render import Output, render_all, render_command
+from .render import Output, render_all, render_command, render_recipe
 from .runner import Runner, open_url
 from .verify import read_package
 from .verify import verify as verify_rules
@@ -376,6 +377,131 @@ def port_update(*recipes: str, all: bool = False, ref: str | None = None, config
     """
     config = _port_config(config, ref)
     return [port.update(config, dest, dry_run) for dest in (port.status(config)["changed"] if all else recipes)]
+
+
+def port_try(
+    *names: str, limit: int | None = None, keep: bool = False, platform: str | None = None, config=CONFIG, dry_run: bool = False
+) -> dict:
+    """Port old recipes unchanged, build them and keep the ones that pass.
+
+    `names`: old recipes not ported yet, as folders of the old repo (a folder
+    stands for every such recipe in it) or package names (default: all).
+    `limit`: only the first that many recipes, in build order. The recipes are
+    copied in (`port add`) and built with `build --keep-going` (so `platform`
+    as for `build`). One entry per recipe in `recipes`, in build order, with
+    its `status`:
+    passed (built, and every package has tests, which ran), untested (built,
+    but a package has no tests), failed (`builds` has its log and `log_tail`;
+    `error` if it does not render) or not run (`needs`: the packages it needs
+    that failed, or that only old recipes outside this run produce). What did
+    not pass is taken out again (folder, ported.json and the packages it
+    built), unless `keep`; those are in `removed`. Nothing is uploaded or
+    committed. With `dry_run` the status is `would try` and nothing changes.
+    """
+    path = config
+    config, outputs, _ = _load(path, platform)
+    runner = Runner(dry_run)
+    # old recipes that `build` would build: below a recipe folder of emforge.toml
+    jobs = []
+    for source in port.status(config)["unported"]:
+        target = config.root / source
+        for recipe_dir in config.recipe_dirs:
+            if target.is_relative_to(recipe_dir.path) and not target.exists():
+                jobs += [(source, p) for p in recipe_dir.platforms or [None] if platform in (None, p) or p is None]
+    if not jobs:
+        return {"recipes": [], "removed": []}
+
+    # render them where they are not yet: in a copy of the old repo
+    by_source, errors = {}, {}
+    with tempfile.TemporaryDirectory() as tmp:
+        port.export(config, sorted({s for s, _ in jobs}), Path(tmp))
+
+        def job(args):
+            try:
+                return args[0], render_recipe(config, Path(tmp) / args[0], args[1]), None
+            except RuntimeError as error:
+                return args[0], [], str(error)
+
+        with ThreadPoolExecutor() as pool:
+            for source, found, error in pool.map(job, jobs):
+                for output in found:
+                    output.recipe_dir = config.root / source
+                by_source.setdefault(source, []).extend(found)
+                if error:
+                    errors[source] = error
+    new = [o for found in by_source.values() for o in found]
+    graph = build_graph(outputs + new)
+
+    chosen = set(by_source) if not names else set()
+    for name in names:
+        found = set() if os.sep in name else {s for s, found in by_source.items() if any(o.name == name for o in found)}
+        found = found or {s for s in by_source if (s + "/").startswith(name.strip("/") + "/")}
+        if not found:
+            raise Error(f"error: {name} is not an old recipe that is not ported yet, nor one of its packages; see `emforge port status`")
+        chosen |= found
+
+    # recipes in build order (several recipes may produce one name), then those that do not render
+    dirs = {}
+    for output in outputs + new:
+        dirs.setdefault(output.name, set()).add(str(output.recipe_dir))
+    groups = {name: tuple(sorted(found)) for name, found in dirs.items()}
+    ordered = []
+    for group in build_order(graph, {o.name for s in chosen - set(errors) for o in by_source[s]}, group=groups):
+        ordered += [s for s in map(lambda d: os.path.relpath(d, config.root), group) if s in chosen and s not in ordered]
+    ordered = (ordered + sorted(chosen & set(errors)))[:limit]
+
+    # what only old recipes outside this run produce is not there to build with
+    tried = {o.name for s in ordered for o in by_source[s]}
+    unavailable = {o.name for o in new} - {o.name for o in outputs} - tried
+    results = []
+    for source in ordered:
+        mine = {o.name for o in by_source[source]}
+        result = {"recipe": source, "packages": sorted(mine)}
+        needs = set().union(*(graph.predecessors(name) for name in mine)) & unavailable
+        if source in errors:
+            result |= {"status": "failed", "error": errors[source]}
+        elif needs:
+            result |= {"status": "not run", "needs": sorted(needs)}
+            unavailable |= mine
+        else:
+            result["status"] = "would try"
+        results.append(result)
+    if dry_run:
+        return {"recipes": results, "removed": []}
+
+    to_build = [r["recipe"] for r in results if r["status"] == "would try"]
+    for source in to_build:
+        port.add(config, source, None, False)
+    folders = [str(config.root / source) for source in to_build]
+    builds = build(*folders, platform=platform, keep_going=True, config=path)["builds"] if to_build else []
+    tried = [r for r in results if r["recipe"] in to_build]
+    for result in tried:
+        result["builds"] = [b for b in builds if b["recipe"] == result["recipe"]]
+        result["status"] = "failed" if any(b["status"] == "failed" for b in result["builds"]) else "would try"
+    broken = {name for r in tried if r["status"] == "failed" for name in r["packages"]}
+    for result in tried:
+        if result["status"] == "failed":
+            continue
+        if any(b["status"] != "built" for b in result["builds"]):  # needs a failed package
+            needs = set().union(*(nx.ancestors(graph, name) for name in result["packages"])) & broken
+            result |= {"status": "not run", "needs": sorted(needs)}
+        else:
+            result["status"] = "passed" if all(o.tests for o in by_source[result["recipe"]]) else "untested"
+
+    # the repo holds only recipes that work, the output folder only their packages
+    removed, folders = [], set()
+    for result in tried:
+        if result["status"] == "passed" or keep:
+            continue
+        port.remove(config, result["recipe"])
+        removed.append(result["recipe"])
+        for package in (p for b in result["builds"] for p in b.get("packages", [])):
+            runner.remove(config.output_dir / package)
+            folders.add(package.split("/")[0])
+    for folder in sorted(folders):  # the index names deleted files now
+        for index_file in sorted((config.output_dir / folder).glob("repodata*")):
+            runner.remove(index_file)
+    return {"recipes": results, "removed": removed}
 
 
 def delete(*packages: str, config=CONFIG, dry_run: bool = False) -> dict:

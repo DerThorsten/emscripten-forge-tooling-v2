@@ -1,7 +1,10 @@
 """Tests for `emforge port`: a fake old repo in git, ported into an empty new repo."""
 
 import json
+import os
+import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -97,6 +100,84 @@ def test_update_keeps_local_changes(repos):
     assert not (new / dest / "build.sh").exists()
     assert (new / dest / "patches/fix.patch").read_text() == "a patch\n"
     assert emforge(new, "status")[0]["changed"] == []
+
+
+@pytest.fixture
+def try_repos(repos, tmp_path, monkeypatch):
+    """Old recipes to try: foo (tested), bar (no tests), bad (its build fails),
+    needsbad (needs bad), needsfar (needs far, which is not in the run)."""
+    old, new = repos
+    tested = "\ntests:\n  - script: echo ok\n"
+    commit(
+        old,
+        {
+            "recipes/recipes_wasm/foo/recipe.yaml": RECIPE + tested,
+            "recipes/recipes_wasm/bad/recipe.yaml": RECIPE.replace("foo", "bad") + tested,
+            "recipes/recipes_wasm/far/recipe.yaml": RECIPE.replace("foo", "far") + tested,
+            "recipes/recipes_wasm/needsbad/recipe.yaml": RECIPE.replace("foo", "needsbad") + "requirements:\n  host: [bad]\n" + tested,
+            "recipes/recipes_wasm/needsfar/recipe.yaml": RECIPE.replace("foo", "needsfar") + "requirements:\n  run: [far]\n" + tested,
+        },
+    )
+    config = new / "emforge.toml"
+    config.write_text(config.read_text().replace("recipe_dirs = []", "") + '[[recipe_dirs]]\npath = "recipes/recipes_wasm"\nplatforms = ["emscripten-wasm32"]\n')
+    # a rattler-build that renders for real, "builds" nothing and fails for bad
+    real = shutil.which("rattler-build")
+    fake = tmp_path / "bin" / "rattler-build"
+    fake.parent.mkdir()
+    fake.write_text(
+        f"#!{sys.executable}\nimport os, sys\n"
+        f"if '--render-only' in sys.argv:\n    os.execv({real!r}, sys.argv)\n"
+        "print('the fake build of', sys.argv[sys.argv.index('--recipe') + 1])\n"
+        "sys.exit(sys.argv[sys.argv.index('--recipe') + 1].endswith('/bad'))\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    return old, new
+
+
+NAMES = ["recipes/recipes_wasm/foo", "bar", "bad", "needsbad", "needsfar"]
+
+
+def test_try_dry_run_lists_in_build_order(try_repos):
+    _, new = try_repos
+    result, code = emforge(new, "try", *NAMES, "--dry-run")
+    assert code == 0 and result["removed"] == []
+    status = [(r["recipe"].split("/")[-1], r["status"], r.get("needs")) for r in result["recipes"]]
+    assert status == [
+        ("bad", "would try", None),
+        ("bar", "would try", None),
+        ("foo", "would try", None),
+        ("needsbad", "would try", None),
+        ("needsfar", "not run", ["far"]),  # far is an old recipe outside this run
+    ]
+    assert not (new / "ported.json").exists() and not (new / "recipes").exists()
+    # --limit: the first ones in build order
+    result, _ = emforge(new, "try", "--limit", "2", "--dry-run")
+    assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bad", "bar"]
+
+
+def test_try_keeps_what_passes(try_repos):
+    _, new = try_repos
+    result, code = emforge(new, "try", *NAMES, check=False)
+    assert code == 1
+    status = {r["recipe"].split("/")[-1]: (r["status"], r.get("needs")) for r in result["recipes"]}
+    assert status == {
+        "bad": ("failed", None),
+        "bar": ("untested", None),
+        "foo": ("passed", None),
+        "needsbad": ("not run", ["bad"]),
+        "needsfar": ("not run", ["far"]),
+    }
+    (bad,) = [r for r in result["recipes"] if r["status"] == "failed"]
+    assert "the fake build of" in bad["builds"][0]["log_tail"][0]
+    # only what passed stays
+    assert sorted(result["removed"]) == ["recipes/recipes_wasm/" + n for n in ("bad", "bar", "needsbad")]
+    assert list(json.loads((new / "ported.json").read_text())) == ["recipes/recipes_wasm/foo"]
+    assert sorted(p.name for p in (new / "recipes/recipes_wasm").iterdir()) == ["foo"]
+    # foo is ported now; --keep keeps what did not pass
+    result, _ = emforge(new, "try", "bar", "--keep", check=False)
+    assert [r["status"] for r in result["recipes"]] == ["untested"] and result["removed"] == []
+    assert (new / "recipes/recipes_wasm/bar/recipe.yaml").exists()
 
 
 def test_update_reports_conflicts(repos):

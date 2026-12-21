@@ -31,6 +31,7 @@ class Output:
 
     sources: list[dict] = field(default_factory=list)  # the downloaded sources: url, sha256
     extra: dict = field(default_factory=dict)  # the recipe's `extra` section
+    tests: int = 0  # how many tests the package has
 
     def to_json(self) -> dict:
         return asdict(self) | {"recipe_dir": str(self.recipe_dir)}
@@ -107,6 +108,7 @@ def render_recipe(config: Config, recipe_dir: Path, platform: str | None) -> lis
             variant={key: str(value) for key, value in o["build_configuration"]["variant"].items()},
             sources=_sources(o["recipe"]),
             extra=o["recipe"].get("extra") or {},
+            tests=len(o["recipe"].get("tests") or []),
         )
         for o in json.loads(result.stdout)
     ]

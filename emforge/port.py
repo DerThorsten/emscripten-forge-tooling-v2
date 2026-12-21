@@ -6,8 +6,11 @@ in the old repo since that commit into the recipe here (3-way, per file), so
 changes made here are kept.
 """
 
+import io
 import json
+import shutil
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -77,6 +80,21 @@ def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:
             _write(config.root / dest / rel, _show(config, commit, f"{source}/{rel}"), executable)
         _save(config, ported | {dest: {"source": source, "commit": commit}})
     return {"dest": dest, "source": source, "commit": commit, "files": sorted(files)}
+
+
+def remove(config: Config, dest: str) -> None:
+    """Take a ported recipe back out: delete its folder and its entry in ported.json."""
+    shutil.rmtree(config.root / dest)
+    ported = load(config)
+    ported.pop(dest, None)
+    _save(config, ported)
+
+
+def export(config: Config, sources: list[str], folder: Path) -> None:
+    """Write the recipe folders `sources` of the old repo (at its ref) into `folder`."""
+    data = _git(config, "archive", "--format=tar", _head(config), "--", *sources)
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        tar.extractall(folder, filter="data")
 
 
 def status(config: Config) -> dict:

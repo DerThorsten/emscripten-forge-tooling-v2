@@ -294,6 +294,56 @@ def port_update(*recipes: str, all: bool = False, ref: str | None = None, common
         raise SystemExit(1)
 
 
+@port_app.command(name="try")
+def port_try(*names: str, limit: int | None = None, keep: bool = False, platform: str | None = None, common: Common = Common()):
+    """Port old recipes unchanged, build them and keep the ones that pass.
+
+    Copies the recipes in (as `port add`), builds them in dependency order
+    (as `build --keep-going`) and reports per recipe: passed (built and
+    tested), untested (built, but a package has no tests), failed, or not
+    run (it needs a package that failed or that only an old recipe outside
+    this run produces; that one is named). What did not pass is taken out
+    again: folder, ported.json entry and the packages it built. Nothing is
+    uploaded or committed. Exits with code 1 if a recipe did not pass.
+    With --dry-run: the recipes it would try, in build order.
+
+    Parameters
+    ----------
+    names
+        Old recipes not ported yet: folders of the old repo (a folder stands
+        for every such recipe in it) or package names; default is all.
+    limit
+        Only the first N recipes, in build order.
+    keep
+        Keep the recipes that did not pass (and their packages), to fix them.
+    platform
+        As for `build`: build the wasm packages for this platform only.
+    """
+    result = api.port_try(*names, limit=limit, keep=keep, platform=platform, config=common.config, dry_run=common.dry_run)
+    lines = []
+    for r in result["recipes"]:
+        line = f"{r['status']:9} {r['recipe']}"
+        if "builds" in r:
+            line += f", {sum(b.get('seconds', 0) for b in r['builds'])} s"
+        if "needs" in r:
+            line += f", needs {', '.join(r['needs'])}"
+        if "error" in r:
+            line += ", does not render"
+        lines.append(line)
+        lines += [f"  log: {b['log']}" for b in r.get("builds", []) if b["status"] == "failed"]
+    counts = {}
+    for r in result["recipes"]:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    lines.append(", ".join(f"{n} {status}" for status, n in counts.items()) or "no old recipe left to port")
+    if result["removed"]:
+        lines.append(f"taken out again: {len(result['removed'])} recipe(s)")
+    if counts.get("passed"):
+        lines.append("next: emforge verify, emforge upload, then commit the passed recipes and ported.json")
+    _emit(common, result, lines)
+    if not common.dry_run and set(counts) - {"passed"}:
+        raise SystemExit(1)
+
+
 @app.command
 def delete(*packages: str, common: Common = Common()):
     """Delete package files from the channel. This cannot be undone.

@@ -63,7 +63,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 ## What exists
 
 Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `prune`, `prune-channel`, `delete`, `lint`, `bump`,
-`port add`, `port status`, `port update`. Planned: building what is missing (migrations), opening pull
+`port add`, `port status`, `port update`, `port try`. Planned: building what is missing (migrations), opening pull
 requests for version updates.
 
 - `bump` updates recipes to the newest released version of their source
@@ -76,6 +76,20 @@ requests for version updates.
   working tree. It does not look at the pins in the variant file, and it
   cannot update a recipe whose version is computed or whose url needs more
   than the version (sqlite, python).
+
+- `port try` ports old recipes unchanged and keeps those that work: it
+  renders the unported old recipes from an export of the old repo (so
+  `--dry-run` changes nothing), orders the selected ones (`--limit N`: the
+  first N), adds them as `port add` does and builds them with
+  `build --keep-going`. Per recipe: `passed` (built, every package has
+  tests, so tests ran), `untested` (built, a package has no tests), `failed`
+  (log, `log_tail`; `error` if it does not render), `not run` (`needs`: a
+  package that failed, or one only an old recipe outside the run produces;
+  such a recipe is not even added). All but `passed` are taken out again
+  (folder, ported.json entry, the packages its builds wrote, the output
+  index) unless `--keep`. Exits with code 1 if a recipe did not pass, as
+  `build --keep-going` does. It does not upload or commit; nothing records
+  what failed.
 
 - `status` renders the recipes, asks the channel for every package file and
   reports what is missing; it also counts per platform and per value of each
@@ -150,7 +164,7 @@ requests for version updates.
 - `emforge/graph.py`: dependency graph by package name, dependents, build order.
 - `emforge/port.py`: copies recipes from a local checkout of the old repo and
   later merges old-repo changes into them (3-way per file, local changes are
-  kept). State is `ported.json` in the recipes repo. It only changes files in
+  kept), and takes recipes out again (`port try`). State is `ported.json` in the recipes repo. It only changes files in
   the working tree; it does not commit or open pull requests.
 - `emforge/bump.py`: version updates of one recipe (what `bump` does).
 - `emforge/lint.py`: rules checked on the rendered recipes.
