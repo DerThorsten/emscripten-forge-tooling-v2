@@ -70,7 +70,14 @@ def test_add_copies_into_a_nested_folder(repos):
     assert (dest / "build.sh").stat().st_mode & 0o111  # still executable
 
     status, _ = emforge(new, "status")
-    assert status == {"changed": [], "up_to_date": 1, "unported": ["recipes/recipes_wasm/bar"]}
+    assert status == {"changed": [], "unknown": [], "up_to_date": 1, "unported": ["recipes/recipes_wasm/bar"]}
+
+    # ported from a commit the old repo does not have (another branch or fork): listed, not compared
+    ported = json.loads((new / "ported.json").read_text())
+    ported["recipes/recipes_wasm/group/foo"]["commit"] = "0" * 40
+    (new / "ported.json").write_text(json.dumps(ported))
+    status, _ = emforge(new, "status")
+    assert status["unknown"] == ["recipes/recipes_wasm/group/foo"] and status["up_to_date"] == 0
 
 
 def test_update_keeps_local_changes(repos):

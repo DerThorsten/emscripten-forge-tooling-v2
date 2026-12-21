@@ -278,6 +278,7 @@ def port_status(*, easy: bool = False, common: Common = Common()):
         ready = sum(r["ready"] for r in result["easy"])
         lines.append(f"{ready} ready, {len(result['easy']) - ready} blocked")
     lines += [f"changed in the old repo: {dest}" for dest in result["changed"]]
+    lines += [f"ported from a commit the old repo does not have (not compared): {dest}" for dest in result["unknown"]]
     lines.append(f"{result['up_to_date']} ported recipe(s) up to date, {len(result['unported'])} not ported yet")
     if result["changed"]:
         lines.append("next: emforge port update --all")
