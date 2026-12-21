@@ -82,15 +82,17 @@ requests for version updates.
   `--dry-run` changes nothing), orders the selected ones (`--limit N`: the
   first N), adds them as `port add` does and builds them with
   `build --keep-going`. Per recipe: `passed` (built, every package has
-  tests, so tests ran), `untested` (built, a package has no tests), `failed`
+  own tests, so they ran), `untested` (built, a package has no tests of its
+  own: the `generic-testing` script test runs as before but does not count;
+  also listed in `untested`, to add a test), `failed`
   (log, `log_tail`; `error` if it does not render), `not run` (`needs`: a
   package that failed, or one only an old recipe outside the run produces;
   such a recipe is not even added). All but `passed` are taken out again
   (folder, ported.json entry, the packages its builds wrote, the output
   index) unless `--keep`. Exits with code 1 if a recipe did not pass, as
   `build --keep-going` does. It does not upload or commit; nothing records
-  what failed. `--easy`: only recipes that are ready and have tests,
-  easiest first, as `port status --easy` ranks them. `--offset K`: skip the
+  what failed. `--easy`: only recipes that are ready, in the order
+  `port status --easy` ranks them (own tests first). `--offset K`: skip the
   first K of the selection (with or without `--easy`) before `--limit`,
   wrapping around (K modulo their number); a scheduled run passes run
   number * limit, so recipes that failed last time (still unported, so
@@ -99,9 +101,11 @@ requests for version updates.
 - `port status --easy` renders the recipes here and the unported old ones
   (as `port try` does) and ranks the old ones: ready first (every package
   of ours it needs is produced by a recipe here; else `needs` names what
-  only old recipes produce; one that does not render is blocked), then by
-  a score with one reason per rule (`_ease` in `api.py`): no tests +100,
-  compiled code +3, Fortran +10, Rust +10, 2 per patch, 1 per 20 lines of
+  only old recipes produce; one that does not render is blocked), then
+  those whose packages all have own tests (`own_tests`; reason "no own
+  tests (generic-testing only)" otherwise; these are often the easy ones,
+  so they stay in), then by a score with one reason per rule (`_ease` in
+  `api.py`): compiled code +3, Fortran +10, Rust +10, 2 per patch, 1 per 20 lines of
   `*.sh`/`*.bat`, 1 per extra output. Nothing is stored. "Ready" only
   looks at the recipes, not at whether their packages are on the channel.
 

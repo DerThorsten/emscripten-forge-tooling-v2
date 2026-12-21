@@ -263,10 +263,11 @@ def port_status(*, easy: bool = False, common: Common = Common()):
     Parameters
     ----------
     easy
-        Also rank the old recipes not ported yet, easiest first, each with
-        its reasons: ready (everything of ours it needs is ported) or what
-        it needs, tests, compiled code, Fortran, Rust, patches, length of
-        the build scripts, number of outputs. Renders all recipes.
+        Also rank the old recipes not ported yet, each with its reasons:
+        ready ones (everything of ours it needs is ported; else what it
+        needs) first, then those with own tests (generic-testing does not
+        count), then easiest first by compiled code, Fortran, Rust, patches,
+        length of the build scripts, number of outputs. Renders all recipes.
     """
     result = api.port_status(easy=easy, config=common.config)
     lines = []
@@ -324,7 +325,8 @@ def port_try(
 
     Copies the recipes in (as `port add`), builds them in dependency order
     (as `build --keep-going`) and reports per recipe: passed (built and
-    tested), untested (built, but a package has no tests), failed, or not
+    tested), untested (built, but a package has no tests of its own;
+    generic-testing does not count; these are listed to add a test), failed, or not
     run (it needs a package that failed or that only an old recipe outside
     this run produces; that one is named). What did not pass is taken out
     again: folder, ported.json entry and the packages it built. Nothing is
@@ -343,8 +345,8 @@ def port_try(
         (K modulo their number). A scheduled run passes run number * limit,
         so recipes that failed last time do not come first again.
     easy
-        Only the recipes that are ready and have tests, easiest first, as
-        `emforge port status --easy` ranks them.
+        Only the recipes that are ready: those with own tests first, then
+        the rest, each easiest first, as `emforge port status --easy` ranks them.
     keep
         Keep the recipes that did not pass (and their packages), to fix them.
     platform
@@ -366,6 +368,8 @@ def port_try(
     for r in result["recipes"]:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     lines.append(", ".join(f"{n} {status}" for status, n in counts.items()) or "no old recipe left to port")
+    if result["untested"]:
+        lines.append(f"built but without own tests (add a test to keep them): {', '.join(result['untested'])}")
     if result["removed"]:
         lines.append(f"taken out again: {len(result['removed'])} recipe(s)")
     if counts.get("passed"):

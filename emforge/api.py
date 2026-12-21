@@ -427,7 +427,7 @@ def _ease(found: list[Output], files: dict) -> list[tuple[int, str]]:
     rust = "rust_compiler" in keys or any("rust" in n or n.startswith("cargo") or n == "maturin" for n in build)
     compiled = fortran or rust or bool(keys & {"c_compiler", "cxx_compiler"})
     rules = [
-        (0, "has tests") if all(o.tests for o in found) else (100, "no tests"),
+        (0, "has own tests") if all(o.tests for o in found) else (0, "no own tests (generic-testing only)"),
         (0, "R package") if "r-base" in host else (0, "Python package") if "python" in host | build else None,
         (0, "noarch") if all(o.platform == "noarch" for o in found) else (3, "compiled") if compiled else (0, "no compiled code"),
         (10, "Fortran") if fortran else None,
@@ -440,7 +440,7 @@ def _ease(found: list[Output], files: dict) -> list[tuple[int, str]]:
 
 
 def _rank(outputs: list[Output], by_source: dict, errors: dict, files: dict, graph) -> list[dict]:
-    """The old recipes, ready ones first, then easiest first (see `_ease`)."""
+    """The old recipes: ready ones first, then those with own tests, then easiest first (see `_ease`)."""
     old_only = {o.name for found in by_source.values() for o in found} - {o.name for o in outputs}
     ranked = []
     for source, found in by_source.items():
@@ -452,10 +452,11 @@ def _rank(outputs: list[Output], by_source: dict, errors: dict, files: dict, gra
             "packages": sorted(mine),
             "ready": not needs and source not in errors,
             "needs": sorted(needs),
+            "own_tests": all(o.tests for o in found) and source not in errors,
             "score": sum(points for points, _ in rules),
             "reasons": [reason for _, reason in rules],
         })
-    return sorted(ranked, key=lambda r: (not r["ready"], r["score"], r["recipe"]))
+    return sorted(ranked, key=lambda r: (not r["ready"], not r["own_tests"], r["score"], r["recipe"]))
 
 
 def port_update(*recipes: str, all: bool = False, ref: str | None = None, config=CONFIG, dry_run: bool = False) -> list[dict]:
@@ -484,16 +485,18 @@ def port_try(
     `names`: old recipes not ported yet, as folders of the old repo (a folder
     stands for every such recipe in it) or package names (default: all).
     `limit`: only the first that many recipes, in build order. `easy`: only
-    the recipes that are ready and have tests, easiest first (as ranked by
-    `port_status(easy=True)`); `limit` then takes the first of those.
+    the recipes that are ready, those with own tests first, easiest first
+    (as ranked by `port_status(easy=True)`); `limit` then takes the first of those.
     `offset`: skip the first that many before `limit`, wrapping around (any
     number works; a scheduled run passes run number * limit, so recipes that
     failed before do not come first every time). The recipes are
     copied in (`port add`) and built with `build --keep-going` (so `platform`
     as for `build`). One entry per recipe in `recipes`, in build order, with
     its `status`:
-    passed (built, and every package has tests, which ran), untested (built,
-    but a package has no tests), failed (`builds` has its log and `log_tail`;
+    passed (built, and every package has own tests, which ran), untested
+    (built, but a package has no tests of its own: generic-testing, which
+    every package runs, does not count; it is listed in `untested` too, to
+    add a test), failed (`builds` has its log and `log_tail`;
     `error` if it does not render) or not run (`needs`: the packages it needs
     that failed, or that only old recipes outside this run produce). What did
     not pass is taken out again (folder, ported.json and the packages it
@@ -505,7 +508,7 @@ def port_try(
     runner = Runner(dry_run)
     by_source, errors, files, graph = _old_recipes(config, outputs, platform)
     if not by_source:
-        return {"recipes": [], "removed": []}
+        return {"recipes": [], "removed": [], "untested": []}
     new = [o for found in by_source.values() for o in found]
 
     chosen = set(by_source) if not names else set()
@@ -525,9 +528,9 @@ def port_try(
     for group in build_order(graph, {o.name for s in chosen - set(errors) for o in by_source[s]}, group=groups):
         ordered += [s for s in map(lambda d: os.path.relpath(d, config.root), group) if s in chosen and s not in ordered]
     ordered = ordered + sorted(chosen & set(errors))
-    if easy:  # (a recipe without tests would only come out as untested)
+    if easy:
         ranked = _rank(outputs, by_source, errors, files, graph)
-        ordered = [r["recipe"] for r in ranked if r["ready"] and "no tests" not in r["reasons"] and r["recipe"] in chosen]
+        ordered = [r["recipe"] for r in ranked if r["ready"] and r["recipe"] in chosen]
     if offset and ordered:  # skip the first ones, wrapping around
         offset %= len(ordered)
         ordered = ordered[offset:] + ordered[:offset]
@@ -550,7 +553,7 @@ def port_try(
             result["status"] = "would try"
         results.append(result)
     if dry_run:
-        return {"recipes": results, "removed": []}
+        return {"recipes": results, "removed": [], "untested": []}
 
     to_build = [r["recipe"] for r in results if r["status"] == "would try"]
     for source in to_build:
@@ -584,7 +587,8 @@ def port_try(
     for folder in sorted(folders):  # the index names deleted files now
         for index_file in sorted((config.output_dir / folder).glob("repodata*")):
             runner.remove(index_file)
-    return {"recipes": results, "removed": removed}
+    untested = [r["recipe"] for r in results if r["status"] == "untested"]
+    return {"recipes": results, "removed": removed, "untested": untested}
 
 
 def delete(*packages: str, config=CONFIG, dry_run: bool = False) -> dict:

@@ -104,13 +104,15 @@ def test_update_keeps_local_changes(repos):
 
 @pytest.fixture
 def try_repos(repos, tmp_path, monkeypatch):
-    """Old recipes to try: foo (tested), bar (no tests), bad (its build fails),
-    needsbad (needs bad), needsfar (needs far, which is not in the run)."""
+    """Old recipes to try: foo (tested), bar (generic-testing only: no own tests),
+    bad (its build fails), needsbad (needs bad), needsfar (needs far, which is
+    not in the run)."""
     old, new = repos
-    tested = "\ntests:\n  - script: echo ok\n"
+    tested = "\ntests:\n  - script: echo ok\n  - script: generic-testing\n"
     commit(
         old,
         {
+            "recipes/recipes_wasm/bar/recipe.yaml": RECIPE.replace("foo", "bar") + "\ntests:\n  - script: target_platform=emscripten-wasm32 generic-testing\n",
             "recipes/recipes_wasm/foo/recipe.yaml": RECIPE + tested,
             "recipes/recipes_wasm/bad/recipe.yaml": RECIPE.replace("foo", "bad") + tested,
             "recipes/recipes_wasm/far/recipe.yaml": RECIPE.replace("foo", "far") + tested,
@@ -168,6 +170,7 @@ def test_try_keeps_what_passes(try_repos):
         "needsbad": ("not run", ["bad"]),
         "needsfar": ("not run", ["far"]),
     }
+    assert result["untested"] == ["recipes/recipes_wasm/bar"]
     (bad,) = [r for r in result["recipes"] if r["status"] == "failed"]
     assert "the fake build of" in bad["builds"][0]["log_tail"][0]
     # only what passed stays
@@ -184,26 +187,26 @@ def test_easy_ranks_ready_and_simple_first(try_repos):
     old, new = try_repos
     commit(old, {"recipes/recipes_wasm/foo/fix.patch": "a patch\n"})
     status, _ = emforge(new, "status", "--easy")
-    ranked = [(r["recipe"].split("/")[-1], r["ready"], r["needs"], r["score"]) for r in status["easy"]]
+    ranked = [(r["recipe"].split("/")[-1], r["ready"], r["needs"], r["own_tests"], r["score"]) for r in status["easy"]]
     assert ranked == [
-        ("bad", True, [], 0),
-        ("far", True, [], 0),
-        ("foo", True, [], 2),  # one patch
-        ("bar", True, [], 100),  # no tests
-        ("needsbad", False, ["bad"], 0),  # bad is not ported
-        ("needsfar", False, ["far"], 0),
+        ("bad", True, [], True, 0),
+        ("far", True, [], True, 0),
+        ("foo", True, [], True, 2),  # one patch
+        ("bar", True, [], False, 0),  # generic-testing only: after those with own tests
+        ("needsbad", False, ["bad"], True, 0),  # bad is not ported
+        ("needsfar", False, ["far"], True, 0),
     ]
     reasons = {r["recipe"].split("/")[-1]: r["reasons"] for r in status["easy"]}
-    assert reasons["foo"] == ["has tests", "no compiled code", "1 patch(es)", "build scripts 1 lines"]
-    assert reasons["bar"][0] == "no tests"
-    # --easy: only what is ready and has tests, easiest first
+    assert reasons["foo"] == ["has own tests", "no compiled code", "1 patch(es)", "build scripts 1 lines"]
+    assert reasons["bar"][0] == "no own tests (generic-testing only)"
+    # --easy: only what is ready, own tests first, easiest first
     result, _ = emforge(new, "try", "--easy", "--dry-run")
-    assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bad", "far", "foo"]
+    assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bad", "far", "foo", "bar"]
     result, _ = emforge(new, "try", "--easy", "--limit", "1", "--dry-run")
     assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bad"]
-    # --offset: skip the first ones, wrapping around (3 candidates: 5 is 2)
-    result, _ = emforge(new, "try", "--easy", "--offset", "5", "--limit", "2", "--dry-run")
-    assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["foo", "bad"]
+    # --offset: skip the first ones, wrapping around (4 candidates: 7 is 3)
+    result, _ = emforge(new, "try", "--easy", "--offset", "7", "--limit", "2", "--dry-run")
+    assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bar", "bad"]
     result, _ = emforge(new, "try", "--offset", "1", "--limit", "2", "--dry-run")  # build order: bad, bar, far, ...
     assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bar", "far"]
     assert not (new / "ported.json").exists() and not (new / "recipes").exists()
