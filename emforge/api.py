@@ -460,7 +460,7 @@ def _ease(found: list[Output], files: dict) -> list[tuple[int, str]]:
     rust = "rust_compiler" in keys or any("rust" in n or n.startswith("cargo") or n == "maturin" for n in build)
     compiled = fortran or rust or bool(keys & {"c_compiler", "cxx_compiler"})
     rules = [
-        (0, "has own tests") if all(o.tests for o in found) else (0, "no own tests (generic-testing only)"),
+        (0, "has tests") if all(o.tests for o in found) else (0, "no tests"),
         (0, "R package") if "r-base" in host else (0, "Python package") if "python" in host | build else None,
         (0, "noarch") if all(o.platform == "noarch" for o in found) else (3, "compiled") if compiled else (0, "no compiled code"),
         (10, "Fortran") if fortran else None,
@@ -581,10 +581,9 @@ def port_try(
     copied in (`port add`, with its ad-hoc fixes: `fixed`) and built with `build --keep-going` (so `platform`
     as for `build`). One entry per recipe in `recipes`, in build order, with
     its `status`:
-    passed (built, and every package has own tests, which ran), untested
-    (built, but a package has no tests of its own: generic-testing, which
-    every package runs, does not count; it is listed in `untested` too, to
-    add a test), failed (`builds` has its log and `log_tail`;
+    passed (built, and every package has tests, which ran; generic-testing
+    counts), untested (built, but a package has no tests; it is listed in
+    `untested` too, to add a test), failed (`builds` has its log and `log_tail`;
     `error` if it does not render; `problems` if `verify` refuses a package
     it built) or not run (`needs`: the packages it needs
     that failed, or that only old recipes outside this run produce). What did

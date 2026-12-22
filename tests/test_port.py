@@ -172,18 +172,18 @@ def test_host_python_version_fix():
 
 @pytest.fixture
 def try_repos(repos, tmp_path, monkeypatch):
-    """Old recipes to try: foo (tested), bar (generic-testing only: no own tests),
-    bad (its build fails), needsbad (needs bad), needsfar (needs far, which is
-    not in the run)."""
+    """Old recipes to try: foo (tested), bar (no tests), far (generic-testing
+    only, which counts), bad (its build fails), needsbad (needs bad), needsfar
+    (needs far, which is not in the run)."""
     old, new = repos
     tested = "\ntests:\n  - script: echo ok\n  - script: generic-testing\n"
     commit(
         old,
         {
-            "recipes/recipes_wasm/bar/recipe.yaml": RECIPE.replace("foo", "bar") + "\ntests:\n  - script: target_platform=emscripten-wasm32 generic-testing\n",
+            "recipes/recipes_wasm/bar/recipe.yaml": RECIPE.replace("foo", "bar"),
             "recipes/recipes_wasm/foo/recipe.yaml": RECIPE + tested,
             "recipes/recipes_wasm/bad/recipe.yaml": RECIPE.replace("foo", "bad") + tested,
-            "recipes/recipes_wasm/far/recipe.yaml": RECIPE.replace("foo", "far") + tested,
+            "recipes/recipes_wasm/far/recipe.yaml": RECIPE.replace("foo", "far") + "\ntests:\n  - script: target_platform=emscripten-wasm32 generic-testing\n",
             "recipes/recipes_wasm/needsbad/recipe.yaml": RECIPE.replace("foo", "needsbad") + "requirements:\n  host: [bad]\n" + tested,
             "recipes/recipes_wasm/needsfar/recipe.yaml": RECIPE.replace("foo", "needsfar") + "requirements:\n  run: [far]\n" + tested,
         },
@@ -258,15 +258,15 @@ def test_easy_ranks_ready_and_simple_first(try_repos):
     ranked = [(r["recipe"].split("/")[-1], r["ready"], r["needs"], r["own_tests"], r["score"]) for r in status["easy"]]
     assert ranked == [
         ("bad", True, [], True, 0),
-        ("far", True, [], True, 0),
+        ("far", True, [], True, 0),  # generic-testing only counts as tests
         ("foo", True, [], True, 2),  # one patch
-        ("bar", True, [], False, 0),  # generic-testing only: after those with own tests
+        ("bar", True, [], False, 0),  # no tests: after those with tests
         ("needsbad", False, ["bad"], True, 0),  # bad is not ported
         ("needsfar", False, ["far"], True, 0),
     ]
     reasons = {r["recipe"].split("/")[-1]: r["reasons"] for r in status["easy"]}
-    assert reasons["foo"] == ["has own tests", "no compiled code", "1 patch(es)", "build scripts 1 lines"]
-    assert reasons["bar"][0] == "no own tests (generic-testing only)"
+    assert reasons["foo"] == ["has tests", "no compiled code", "1 patch(es)", "build scripts 1 lines"]
+    assert reasons["bar"][0] == "no tests"
     # --easy: only what is ready, own tests first, easiest first
     result, _ = emforge(new, "try", "--easy", "--dry-run")
     assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bad", "far", "foo", "bar"]

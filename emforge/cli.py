@@ -278,8 +278,8 @@ def port_status(*, easy: bool = False, common: Common = Common()):
     easy
         Also rank the old recipes not ported yet, each with its reasons:
         ready ones (everything of ours it needs is ported; else what it
-        needs) first, then those with own tests (generic-testing does not
-        count), then easiest first by compiled code, Fortran, Rust, patches,
+        needs) first, then those with tests (generic-testing counts), then
+        easiest first by compiled code, Fortran, Rust, patches,
         length of the build scripts, number of outputs. Renders all recipes.
     """
     result = api.port_status(easy=easy, config=common.config)
@@ -339,8 +339,8 @@ def port_try(
 
     Copies the recipes in (as `port add`), builds them in dependency order
     (as `build --keep-going`) and reports per recipe: passed (built and
-    tested), untested (built, but a package has no tests of its own;
-    generic-testing does not count; these are listed to add a test), failed, or not
+    tested; generic-testing counts), untested (built, but a package has no
+    tests; these are listed to add a test), failed, or not
     run (it needs a package that failed or that only an old recipe outside
     this run produces; that one is named). What did not pass is taken out
     again: folder, ported.json entry and the packages it built. Nothing is

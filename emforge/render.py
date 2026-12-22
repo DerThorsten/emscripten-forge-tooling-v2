@@ -31,7 +31,7 @@ class Output:
 
     sources: list[dict] = field(default_factory=list)  # the downloaded sources: url, sha256
     extra: dict = field(default_factory=dict)  # the recipe's `extra` section
-    tests: int = 0  # how many tests of its own the package has (generic-testing, run for all, does not count)
+    tests: int = 0  # how many tests the package has (generic-testing counts)
 
     def to_json(self) -> dict:
         return asdict(self) | {"recipe_dir": str(self.recipe_dir)}
@@ -67,16 +67,6 @@ def _sources(recipe: dict) -> list[dict]:
     sections = [recipe] + recipe.get("staging_caches", [])
     sources = [source for section in sections for source in section.get("source") or []]
     return [{"url": s["url"], "sha256": s["sha256"]} for s in sources if isinstance(s.get("url"), str) and s.get("sha256")]
-
-
-def _own_test(test: dict) -> bool:
-    """Is this a test of the package's own, not the generic-testing every package runs?
-
-    (seen as `generic-testing` and `target_platform=... generic-testing`)
-    """
-    script = test.get("script")
-    text = " ".join(map(str, script)) if isinstance(script, list) else str(script or "")
-    return not text.strip().endswith("generic-testing")
 
 
 def find_recipes(config: Config) -> list[tuple[Path, str | None]]:
@@ -118,7 +108,7 @@ def render_recipe(config: Config, recipe_dir: Path, platform: str | None) -> lis
             variant={key: str(value) for key, value in o["build_configuration"]["variant"].items()},
             sources=_sources(o["recipe"]),
             extra=o["recipe"].get("extra") or {},
-            tests=sum(_own_test(t) for t in o["recipe"].get("tests") or []),
+            tests=len(o["recipe"].get("tests") or []),
         )
         for o in json.loads(result.stdout)
     ]
