@@ -65,6 +65,26 @@ def _write(path: Path, content: bytes, executable: bool) -> None:
     path.chmod(0o755 if executable else 0o644)
 
 
+def _blocks(lines: list[str], key: str):
+    """(index of the first line, lines) of each block `key:` list in `lines`."""
+    for i, line in enumerate(lines):
+        found = re.fullmatch(rf"( *){key}:\s*", line)
+        if not found:
+            continue
+        block = []
+        for other in lines[i + 1 :]:
+            stripped = other.lstrip(" ")
+            depth = len(other) - len(stripped)
+            content = stripped.strip() and not stripped.startswith("#")
+            if content and (depth < len(found[1]) or depth == len(found[1]) and not stripped.startswith("- ")):
+                break
+            block.append(other)
+        yield i + 1, block
+
+
+_PYTHON = r"(?<![\w-])python(?![\w-])"
+
+
 def _host_python(text: str):
     """Host requirements with `python-dev` but not `python`: add `python` before it.
 
@@ -75,30 +95,39 @@ def _host_python(text: str):
     """
     lines = text.splitlines(keepends=True)
     inserts = []
-    for i, line in enumerate(lines):
-        key = re.fullmatch(r"( *)host:\s*", line)
-        if not key:
-            continue
-        block = []
-        for other in lines[i + 1 :]:
-            stripped = other.lstrip(" ")
-            depth = len(other) - len(stripped)
-            content = stripped.strip() and not stripped.startswith("#")
-            if content and (depth < len(key[1]) or depth == len(key[1]) and not stripped.startswith("- ")):
-                break
-            block.append(other)
+    for start, block in _blocks(lines, "host"):
         dev = next((j for j, other in enumerate(block) if re.fullmatch(r" *- python-dev *(#.*)?\s*", other)), None)
-        if dev is not None and not re.search(r"(?<![\w-])python(?![\w-])", "".join(block)):
-            inserts.append((i + 1 + dev, re.match(r" *- ", block[dev])[0] + "python\n"))
+        if dev is not None and not re.search(_PYTHON, "".join(block)):
+            inserts.append((start + dev, re.match(r" *- ", block[dev])[0] + "python\n"))
     for at, new in reversed(inserts):
         lines.insert(at, new)
     if inserts:
         return "".join(lines), "python added before python-dev in host (else host gets the newest python, not the variant's)"
 
 
+def _build_python(text: str):
+    """Python only as a build tool: `- python` in build becomes `- python >=3.12`.
+
+    A dependency without a version that is a key of the variant file is a
+    variant: the recipe is built once per Python, with py314/py315 in the
+    build string, though nothing in it is for Python. With a version it is
+    not. Left alone when Python is in a host list or cross-python is used:
+    then build and host Python must be the variant's.
+    """
+    lines = text.splitlines(keepends=True)
+    in_host = r"(?<![\w-])python(-dev)?(?![\w-])"
+    if "cross-python" in text or any(re.search(in_host, "".join(block)) for _, block in _blocks(lines, "host")):
+        return None
+    found = [start + j for start, block in _blocks(lines, "build") for j, line in enumerate(block) if re.fullmatch(r" *- python *(#.*)?\s*", line)]
+    for at in found:
+        lines[at] = re.match(r" *- python", lines[at])[0] + " >=3.12\n"
+    if found:
+        return "".join(lines), "python in build pinned to >=3.12 (only a build tool: else built once per Python, with py3xx in the build string)"
+
+
 # Ad-hoc fixes for old recipes, applied by `add`: each takes the text of
 # recipe.yaml and returns (new text, reason), or None if it does not apply.
-FIXES = [_host_python]
+FIXES = [_host_python, _build_python]
 
 
 def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:

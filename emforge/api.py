@@ -519,7 +519,8 @@ def port_try(
     (built, but a package has no tests of its own: generic-testing, which
     every package runs, does not count; it is listed in `untested` too, to
     add a test), failed (`builds` has its log and `log_tail`;
-    `error` if it does not render) or not run (`needs`: the packages it needs
+    `error` if it does not render; `problems` if `verify` refuses a package
+    it built) or not run (`needs`: the packages it needs
     that failed, or that only old recipes outside this run produce). What did
     not pass is taken out again (folder, ported.json and the packages it
     built), unless `keep`; those are in `removed`. Nothing is uploaded or
@@ -586,13 +587,18 @@ def port_try(
     tried = [r for r in results if r["recipe"] in to_build]
     for result in tried:
         result["builds"] = [b for b in builds if b["recipe"] == result["recipe"]]
-        result["status"] = "failed" if any(b["status"] == "failed" for b in result["builds"]) else "would try"
+        failed = any(b["status"] == "failed" for b in result["builds"])
+        # what `verify` would refuse to upload does not pass either
+        written = [p for b in result["builds"] for p in b.get("packages", [])]
+        if not failed and (problems := verify_rules({p: read_package(config.output_dir / p) for p in written})):
+            result["problems"], failed = problems, True
+        result["status"] = "failed" if failed else "would try"
     broken = {name for r in tried if r["status"] == "failed" for name in r["packages"]}
     for result in tried:
         if result["status"] == "failed":
             continue
-        if any(b["status"] != "built" for b in result["builds"]):  # needs a failed package
-            needs = set().union(*(nx.ancestors(graph, name) for name in result["packages"])) & broken
+        needs = set().union(*(nx.ancestors(graph, name) for name in result["packages"])) & broken
+        if needs or any(b["status"] != "built" for b in result["builds"]):  # needs a failed package
             result |= {"status": "not run", "needs": sorted(needs)}
         else:
             result["status"] = "passed" if all(o.tests for o in by_source[result["recipe"]]) else "untested"

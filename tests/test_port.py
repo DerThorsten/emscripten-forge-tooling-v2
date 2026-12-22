@@ -144,6 +144,19 @@ def test_host_python_fix_leaves_the_rest_alone():
     assert fixed == "requirements:\n  host:\n\n    # c\n    - python\n    - python-dev\n  build:\n    - python\n"
 
 
+def test_build_python_fix():
+    from emforge.port import _build_python
+
+    fixed, _ = _build_python("requirements:\n  build:\n  - cmake\n  - python\n  host:\n  - zlib\n")
+    assert fixed == "requirements:\n  build:\n  - cmake\n  - python >=3.12\n  host:\n  - zlib\n"
+    for text in (
+        "requirements:\n  build:\n  - python\n  host:\n  - python-dev\n",  # python in host: the variant's
+        "requirements:\n  build:\n  - cross-python_${{ target_platform }}\n  - python\n",  # a Python package
+        "requirements:\n  build:\n  - python >=3.10\n",  # has a version
+    ):
+        assert _build_python(text) is None, text
+
+
 @pytest.fixture
 def try_repos(repos, tmp_path, monkeypatch):
     """Old recipes to try: foo (tested), bar (generic-testing only: no own tests),

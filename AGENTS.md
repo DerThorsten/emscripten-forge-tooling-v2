@@ -73,7 +73,12 @@ requests for version updates.
   in the list and a test. The first: `python` is added before a plain
   `- python-dev` in a `host:` list without `python` (the variant file pins
   `python`; without it host gets the newest Python and the build fails with
-  "Version mismatch: host=3.15, build=3.14"). `port update` merges 3-way, so
+  "Version mismatch: host=3.15, build=3.14"). The second: a plain
+  `- python` in a `build:` list becomes `- python >=3.12` when no host list
+  has python or python-dev and cross-python is not used (Python only as a
+  build tool; a dependency without a version that is a variant-file key is
+  a variant, so the recipe would be built once per Python with py3xx in the
+  build string). `port update` merges 3-way, so
   a fix stays (as a local change). `port try --dry-run` lists the fixes too.
 
 - `build --missing`: only the recipe builds (recipe and platform) with a
@@ -102,7 +107,9 @@ requests for version updates.
   own tests, so they ran), `untested` (built, a package has no tests of its
   own: the `generic-testing` script test runs as before but does not count;
   also listed in `untested`, to add a test), `failed`
-  (log, `log_tail`; `error` if it does not render), `not run` (`needs`: a
+  (log, `log_tail`; `error` if it does not render; `problems` if `verify`
+  refuses a package it built, so one bad recipe does not stop the upload
+  of the others), `not run` (`needs`: a
   package that failed, or one only an old recipe outside the run produces;
   such a recipe is not even added). All but `passed` are taken out again
   (folder, ported.json entry, the packages its builds wrote, the output
