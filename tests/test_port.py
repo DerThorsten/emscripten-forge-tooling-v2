@@ -157,6 +157,19 @@ def test_build_python_fix():
         assert _build_python(text) is None, text
 
 
+def test_host_python_version_fix():
+    from emforge.port import _host_python_version
+
+    fixed, _ = _host_python_version("requirements:\n  host:\n  - python >=3.8\n  run:\n  - python >=3.8\n")
+    assert fixed == "requirements:\n  host:\n  - python\n  run:\n  - python >=3.8\n"  # run keeps it
+    for text in (
+        "requirements:\n  host:\n  - python\n",  # no version
+        "requirements:\n  host:\n  - python 3.14.*\n",  # not a lower bound
+        "requirements:\n  build:\n  - python >=3.12\n",  # not host
+    ):
+        assert _host_python_version(text) is None, text
+
+
 @pytest.fixture
 def try_repos(repos, tmp_path, monkeypatch):
     """Old recipes to try: foo (tested), bar (generic-testing only: no own tests),

@@ -397,7 +397,7 @@ def port_status(*, easy: bool = False, config=CONFIG) -> dict:
     if not easy:
         return port.status(config_module.load(Path(config)))
     config, outputs, _ = _load(config, None)
-    return port.status(config) | {"easy": _rank(outputs, *_old_recipes(config, outputs, None))}
+    return port.status(config) | {"easy": _rank(config, outputs, *_old_recipes(config, outputs, None))}
 
 
 def _old_recipes(config, outputs: list[Output], platform: str | None):
@@ -461,19 +461,74 @@ def _ease(found: list[Output], files: dict) -> list[tuple[int, str]]:
     return [rule for rule in rules if rule]
 
 
-def _rank(outputs: list[Output], by_source: dict, errors: dict, files: dict, graph) -> list[dict]:
-    """The old recipes: ready ones first, then those with own tests, then easiest first (see `_ease`)."""
+def _unavailable(config, wanted: dict[str, set]) -> dict[str, set]:
+    """Per target platform, the package names of `wanted` that do not install from the channels.
+
+    Each name is solved alone (with its dependencies) for the platform and
+    noarch, in the channel order of the build, by py-rattler. A package that
+    is only on a later channel, or needs one that is not there (a conda-forge
+    R package that needs a compiled one), does not solve.
+    """
+    import asyncio
+
+    from rattler import Gateway, solve
+
+    gateway = Gateway()
+
+    async def works(platform, name):
+        try:
+            await solve(config.channels, [name], gateway=gateway, platforms=[platform, "noarch"])
+            return True
+        except Exception:
+            return False
+
+    async def run():
+        jobs = [(p, n) for p, names in wanted.items() for n in sorted(names)]
+        results = await asyncio.gather(*(works(p, n) for p, n in jobs))
+        return {(p, n) for (p, n), ok in zip(jobs, results) if not ok}
+
+    failed = asyncio.run(run()) if wanted else set()
+    return {p: {n for q, n in failed if q == p} for p in wanted}
+
+
+def _rank(config, outputs: list[Output], by_source: dict, errors: dict, files: dict, graph) -> list[dict]:
+    """The old recipes: ready ones first, then those with own tests, then easiest first (see `_ease`).
+
+    A recipe is not ready if it needs a package that only an old recipe
+    produces (`needs`), or one no recipe of ours produces that does not
+    install from the channels for its target platform (`unavailable`).
+    """
     old_only = {o.name for found in by_source.values() for o in found} - {o.name for o in outputs}
+    ours = {o.name for o in outputs} | old_only
+    needs = {}
+    for source, found in by_source.items():
+        mine = {o.name for o in found}
+        needs[source] = set().union(*(graph.predecessors(name) for name in mine)) & old_only - mine
+    # what a target platform's package installs from elsewhere (host, run)
+    external = {}
+    for source, found in by_source.items():
+        if needs[source] or source in errors:
+            continue
+        for o in found:
+            if o.build_for:
+                names = {n for n in o.requirements["host"] + o.requirements["run"] if not n.startswith("__")} - ours
+                external.setdefault(source, set()).update((o.build_for, n) for n in names)
+    wanted = {}
+    for pairs in external.values():
+        for platform, name in pairs:
+            wanted.setdefault(platform, set()).add(name)
+    missing = _unavailable(config, wanted)
     ranked = []
     for source, found in by_source.items():
         mine = {o.name for o in found}
-        needs = set().union(*(graph.predecessors(name) for name in mine)) & old_only - mine
+        unavailable = sorted({n for p, n in external.get(source, ()) if n in missing[p]})
         rules = [(1000, "does not render")] if source in errors else _ease(found, files[source])
         ranked.append({
             "recipe": source,
             "packages": sorted(mine),
-            "ready": not needs and source not in errors,
-            "needs": sorted(needs),
+            "ready": not needs[source] and not unavailable and source not in errors,
+            "needs": sorted(needs[source]),
+            "unavailable": unavailable,
             "own_tests": all(o.tests for o in found) and source not in errors,
             "score": sum(points for points, _ in rules),
             "reasons": [reason for _, reason in rules],
@@ -552,7 +607,7 @@ def port_try(
         ordered += [s for s in map(lambda d: os.path.relpath(d, config.root), group) if s in chosen and s not in ordered]
     ordered = ordered + sorted(chosen & set(errors))
     if easy:
-        ranked = _rank(outputs, by_source, errors, files, graph)
+        ranked = _rank(config, outputs, by_source, errors, files, graph)
         ordered = [r["recipe"] for r in ranked if r["ready"] and r["recipe"] in chosen]
     if offset and ordered:  # skip the first ones, wrapping around
         offset %= len(ordered)

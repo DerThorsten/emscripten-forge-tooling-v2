@@ -78,7 +78,12 @@ requests for version updates.
   has python or python-dev and cross-python is not used (Python only as a
   build tool; a dependency without a version that is a variant-file key is
   a variant, so the recipe would be built once per Python with py3xx in the
-  build string). `port update` merges 3-way, so
+  build string). The third: `- python >=X` in a `host:` list becomes
+  `- python` (with a version it is no variant either, so host and build
+  Python differ). `port status --easy`: a recipe is also not ready if a
+  host or run dependency of a target-platform package that no recipe of
+  ours produces does not solve (py-rattler, channel order of the build) for
+  that platform and noarch (`unavailable`). `port update` merges 3-way, so
   a fix stays (as a local change). `port try --dry-run` lists the fixes too.
 
 - `build --missing`: only the recipe builds (recipe and platform) with a

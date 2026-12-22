@@ -125,9 +125,25 @@ def _build_python(text: str):
         return "".join(lines), "python in build pinned to >=3.12 (only a build tool: else built once per Python, with py3xx in the build string)"
 
 
+def _host_python_version(text: str):
+    """`- python >=3.8` in a host list becomes `- python`.
+
+    With a version, python in host is no variant: host gets the newest Python
+    while build gets the variant's, and the build fails ("Version mismatch:
+    host=3.15, build=3.14"). Only a lower bound is changed.
+    """
+    lines = text.splitlines(keepends=True)
+    found = [start + j for start, block in _blocks(lines, "host") for j, line in enumerate(block)
+             if re.fullmatch(r" *- python *>=? *[\d.]+ *(#.*)?\s*", line)]
+    for at in found:
+        lines[at] = re.match(r" *- python", lines[at])[0] + "\n"
+    if found:
+        return "".join(lines), "version of python in host removed (with one it is no variant: host and build Python differ)"
+
+
 # Ad-hoc fixes for old recipes, applied by `add`: each takes the text of
 # recipe.yaml and returns (new text, reason), or None if it does not apply.
-FIXES = [_host_python, _build_python]
+FIXES = [_host_python, _build_python, _host_python_version]
 
 
 def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:
