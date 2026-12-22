@@ -213,7 +213,18 @@ def _upload_files(config, runner: Runner, packages: list[Path], attestation: boo
     packages = [p for p, on_channel in zip(packages, there) if not on_channel]
     for package in packages:
         cmd = [config.rattler_build, "upload", "prefix", "--skip-existing", "--channel", config.upload_channel]
-        runner.run(cmd + (["--generate-attestation"] if attestation else []) + [str(package)])
+        cmd += (["--generate-attestation"] if attestation else []) + [str(package)]
+        # 3 tries: the services (prefix.dev, Sigstore's log for the attestation)
+        # fail now and then for a moment (seen: Rekor HTTP error)
+        for attempt in range(3):
+            try:
+                runner.run(cmd)
+                break
+            except Error:
+                if attempt == 2:
+                    raise
+                print(f"upload of {package.name} failed, trying again in 30 s", file=sys.stderr)
+                time.sleep(30)
     return packages, existing
 
 
