@@ -20,6 +20,7 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -101,7 +102,10 @@ def bump(config: Config, runner: Runner, outputs: list[Output]) -> dict:
     entry["current"] = current = line[2]
     if not first.sources:
         return done("skipped", "the recipe has no source with a url and a checksum")
-    versions = released_versions(runner, first.sources[0]["url"], current, settings.get("repo"))
+    try:
+        versions = released_versions(runner, first.sources[0]["url"], current, settings.get("repo"))
+    except (OSError, subprocess.CalledProcessError) as error:  # one unreachable source must not stop the others
+        return done("unknown", f"cannot read the versions of {first.sources[0]['url']}: {error}")
     if versions is None:
         return done("unknown", f"do not know the versions of {first.sources[0]['url']}; name the git repository with its tags in extra: version-updates: repo")
     newer = sorted((v for v in versions if _key(v) > _key(current)), key=_key)
