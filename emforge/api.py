@@ -674,16 +674,17 @@ def port_try(
             result["status"] = "passed" if all(o.tests for o in by_source[result["recipe"]]) else "untested"
 
     # the repo holds only recipes that work, the output folder only their packages
-    removed, folders = [], set()
+    # (a noarch package is listed by the build of every platform: a set, so it is deleted once)
+    removed, packages = [], set()
     for result in tried:
         if result["status"] == "passed" or keep:
             continue
         port.remove(config, result["recipe"])
         removed.append(result["recipe"])
-        for package in (p for b in result["builds"] for p in b.get("packages", [])):
-            runner.remove(config.output_dir / package)
-            folders.add(package.split("/")[0])
-    for folder in sorted(folders):  # the index names deleted files now
+        packages |= {p for b in result["builds"] for p in b.get("packages", [])}
+    for package in sorted(packages):
+        runner.remove(config.output_dir / package)
+    for folder in sorted({p.split("/")[0] for p in packages}):  # the index names deleted files now
         for index_file in sorted((config.output_dir / folder).glob("repodata*")):
             runner.remove(index_file)
     for result in tried:  # a prefixed version that passed is the recipe now
