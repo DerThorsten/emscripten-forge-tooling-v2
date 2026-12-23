@@ -104,6 +104,16 @@ requests for version updates.
   cannot update a recipe whose version is computed or whose url needs more
   than the version (sqlite, python).
 
+- `[port] prefixed = "<folder>"` in emforge.toml: a folder in the recipes
+  repo with our fixed versions of old recipes that do not work unchanged,
+  each a whole recipe folder under its path in the old repo
+  (`prefixed/recipes/recipes_wasm/foo/`). Where one exists, `port add`,
+  `port try` and `port status --easy` take it in place of the old repo's
+  (`fixed` says so); the entry in ported.json is the same, so a later
+  `port update` sees the fixes as local changes and keeps them. `port try`
+  deletes the prefixed folder of a recipe that passed. A prefixed folder of
+  a recipe that is not in the old repo, or already ported, is ignored.
+
 - `port try` ports old recipes unchanged and keeps those that work: it
   renders the unported old recipes from an export of the old repo (so
   `--dry-run` changes nothing), orders the selected ones (`--limit N`: the

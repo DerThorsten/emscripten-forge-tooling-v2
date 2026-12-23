@@ -8,6 +8,7 @@ change something; those are in the result instead.
 
 import json
 import os
+import shutil
 import re
 import sys
 import tempfile
@@ -570,6 +571,10 @@ def port_try(
 ) -> dict:
     """Port old recipes unchanged, build them and keep the ones that pass.
 
+    An old recipe that has a folder in `prefixed` ([port] in emforge.toml: a
+    folder here with our fixed versions, under the old repo's paths) is taken
+    from there, also for the ranking; when it passes that folder is deleted.
+
     `names`: old recipes not ported yet, as folders of the old repo (a folder
     stands for every such recipe in it) or package names (default: all).
     `limit`: only the first that many recipes, in build order. `easy`: only
@@ -681,6 +686,9 @@ def port_try(
     for folder in sorted(folders):  # the index names deleted files now
         for index_file in sorted((config.output_dir / folder).glob("repodata*")):
             runner.remove(index_file)
+    for result in tried:  # a prefixed version that passed is the recipe now
+        if result["status"] == "passed" and (ours := port.prefixed(config, result["recipe"])):
+            shutil.rmtree(ours)
     untested = [r["recipe"] for r in results if r["status"] == "untested"]
     return {"recipes": results, "removed": removed, "untested": untested}
 

@@ -251,6 +251,33 @@ def test_try_keeps_what_passes(try_repos):
     assert (new / "recipes/recipes_wasm/bar/recipe.yaml").exists()
 
 
+def test_try_takes_our_prefixed_version(try_repos):
+    """bad fails as it is in the old repo; our fixed version of it (another name: the fake build passes it) is taken."""
+    _, new = try_repos
+    config = new / "emforge.toml"
+    config.write_text(config.read_text().replace('paths = ["recipes/recipes_wasm"]\n', 'paths = ["recipes/recipes_wasm"]\nprefixed = "prefixed"\n'))
+    ours = new / "prefixed/recipes/recipes_wasm/bad"
+    ours.mkdir(parents=True)
+    (ours / "recipe.yaml").write_text(RECIPE + "\ntests:\n  - script: echo ok\n")
+    (ours / "fix.patch").write_text("a patch\n")
+    result, code = emforge(new, "try", "recipes/recipes_wasm/bad", "--dry-run")
+    assert result["recipes"][0]["fixed"] == ["our version in prefixed/recipes/recipes_wasm/bad"] and ours.exists()
+
+    # the fake build fails for a folder named bad: it stays prefixed, nothing is ported
+    result, code = emforge(new, "try", "recipes/recipes_wasm/bad", check=False)
+    assert code == 1 and result["recipes"][0]["status"] == "failed" and ours.exists()
+    assert not (new / "recipes/recipes_wasm/bad").exists()
+
+    # foo passes: with a prefixed version, that one is ported and its folder is gone
+    ours = ours.rename(ours.parent / "foo")
+    result, code = emforge(new, "try", "recipes/recipes_wasm/foo")
+    assert code == 0 and result["recipes"][0]["status"] == "passed"
+    dest = new / "recipes/recipes_wasm/foo"
+    assert (dest / "fix.patch").read_text() == "a patch\n" and not (dest / "build.sh").exists()
+    assert "echo ok" in (dest / "recipe.yaml").read_text() and not ours.exists()
+    assert "commit" in json.loads((new / "ported.json").read_text())["recipes/recipes_wasm/foo"]
+
+
 def test_easy_ranks_ready_and_simple_first(try_repos):
     old, new = try_repos
     commit(old, {"recipes/recipes_wasm/foo/fix.patch": "a patch\n"})

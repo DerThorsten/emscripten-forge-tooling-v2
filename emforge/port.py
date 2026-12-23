@@ -8,6 +8,7 @@ changes made here are kept.
 
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -146,27 +147,43 @@ def _host_python_version(text: str):
 FIXES = [_host_python, _build_python, _host_python_version]
 
 
+def prefixed(config: Config, source: str) -> Path | None:
+    """The folder with our fixed version of the old recipe `source`, if there is one.
+
+    `prefixed` in [port]: a folder here that has, under the path of the old
+    repo, whole recipe folders of old recipes that do not work unchanged.
+    Such a folder is taken in place of the old repo's.
+    """
+    base = _config(config).prefixed
+    return base / source if base and (base / source / "recipe.yaml").is_file() else None
+
+
 def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:
-    """Copy the recipe folder `source` of the old repo to `dest` here, with the `FIXES`."""
+    """Copy the recipe folder `source` to `dest` here, with the `FIXES`: our prefixed version if there is one, else the old repo's."""
     source = source.strip("/")
     dest = (dest or source).strip("/")
     ported = load(config)
     if dest in ported or (config.root / dest).exists():
         raise Error(f"error: {dest} already exists; use `emforge port update {dest}`")
     commit = _head(config)
-    files = _files(config, commit, source)
-    if "recipe.yaml" not in files:
+    if "recipe.yaml" not in _files(config, commit, source):
         raise Error(f"error: no recipe.yaml in {source} at {_config(config).ref}; see `emforge port status`")
-    recipe, fixed = _show(config, commit, f"{source}/recipe.yaml").decode(), []
-    for fix in FIXES:
-        if found := fix(recipe):
-            recipe = found[0]
-            fixed.append(found[1])
-    if not dry_run:
-        for rel, executable in files.items():
-            content = recipe.encode() if rel == "recipe.yaml" else _show(config, commit, f"{source}/{rel}")
-            _write(config.root / dest / rel, content, executable)
-        _save(config, ported | {dest: {"source": source, "commit": commit}})
+    with tempfile.TemporaryDirectory() as tmp:
+        export(config, [source], Path(tmp))
+        folder = Path(tmp) / source
+        files = {str(f.relative_to(folder)): f for f in sorted(folder.rglob("*")) if f.is_file()}
+        recipe = files["recipe.yaml"].read_text()
+        ours = prefixed(config, source)
+        fixed = [f"our version in {ours.relative_to(config.root)}"] if ours else []
+        for fix in FIXES:
+            if found := fix(recipe):
+                recipe = found[0]
+                fixed.append(found[1])
+        if not dry_run:
+            for rel, file in files.items():
+                content = recipe.encode() if rel == "recipe.yaml" else file.read_bytes()
+                _write(config.root / dest / rel, content, os.access(file, os.X_OK))
+            _save(config, ported | {dest: {"source": source, "commit": commit}})
     return {"dest": dest, "source": source, "commit": commit, "files": sorted(files), "fixed": fixed}
 
 
@@ -179,10 +196,14 @@ def remove(config: Config, dest: str) -> None:
 
 
 def export(config: Config, sources: list[str], folder: Path) -> None:
-    """Write the recipe folders `sources` of the old repo (at its ref) into `folder`."""
+    """Write the recipe folders `sources` of the old repo (at its ref) into `folder`; our prefixed version where there is one."""
     data = _git(config, "archive", "--format=tar", _head(config), "--", *sources)
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         tar.extractall(folder, filter="data")
+    for source in sources:
+        if ours := prefixed(config, source):
+            shutil.rmtree(folder / source)
+            shutil.copytree(ours, folder / source)
 
 
 def files_info(folder: Path) -> dict:

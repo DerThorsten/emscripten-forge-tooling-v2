@@ -22,6 +22,7 @@ class Port:
     source: Path
     ref: str  # git ref in that checkout, e.g. upstream/emscripten-6x
     paths: list[str]  # folders in the old repo that contain recipes
+    prefixed: Path | None = None  # folder here with our fixed versions of old recipes not ported yet
 
 
 @dataclass
@@ -46,7 +47,13 @@ def load(path: Path) -> Config:
     port = data.get("port")
     return Config(
         noarch_allowed=data.get("noarch_allowed", []),
-        port=port and Port((root / port["source"]).resolve(), port.get("ref", "HEAD"), port["paths"]),
+        port=port
+        and Port(
+            (root / port["source"]).resolve(),
+            port.get("ref", "HEAD"),
+            port["paths"],
+            (root / port["prefixed"]).resolve() if "prefixed" in port else None,
+        ),
         root=root,
         channels=data["channels"],
         upload_channel=data["upload_channel"],
