@@ -163,6 +163,14 @@ def test_build_since(repo):
     result = emforge(repo, "build", "--since", "HEAD~1", "--platform", "emscripten-wasm64", "--dry-run")
     assert result["packages"] == ["pkgc"]
 
+    # a pull request while main moves on: what main gained is not our change
+    git(repo, "checkout", "-q", "-b", "pr", "HEAD~1")
+    (repo / "recipes/recipes_wasm/liba/build.sh").write_text("echo ours\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "ours")
+    result = emforge(repo, "build", "--since", "@{-1}", "--platform", "emscripten-wasm64", "--dry-run")
+    assert result["packages"] == ["liba"]
+
 
 def test_lint(repo):
     assert emforge(repo, "lint") == []

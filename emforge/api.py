@@ -96,8 +96,12 @@ def order(*names: str, platform: str | None = None, config=CONFIG) -> list[str]:
 
 
 def _changed_names(config, runner: Runner, outputs: list[Output], since: str) -> list[str]:
-    """Names of the packages whose recipe folder changed between `since` and HEAD."""
-    files = runner.read(["git", "diff", "--name-only", since, "HEAD"], cwd=config.root).split()
+    """Names of the packages whose recipe folder changed on the way from `since` to HEAD.
+
+    From their merge base (`since...HEAD`): what `since` gained meanwhile (main
+    moving under a pull request) is not a change of ours.
+    """
+    files = runner.read(["git", "diff", "--name-only", f"{since}...HEAD"], cwd=config.root).split()
     changed = [config.root / f for f in files]
     return sorted({o.name for o in outputs if any(f.is_relative_to(o.recipe_dir) for f in changed)})
 
