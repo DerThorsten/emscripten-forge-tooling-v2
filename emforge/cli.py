@@ -405,6 +405,58 @@ def port_try(
         raise SystemExit(1)
 
 
+@app.command(name="copy")
+def copy_(
+    *what: str,
+    to: str,
+    from_: Annotated[str | None, Parameter(name="--from")] = None,
+    recipes: list[str] = [],
+    platform: list[str] = [],
+    common: Common = Common(),
+):
+    """Copy package files from one prefix.dev channel to another, without building them again.
+
+    Each file the target does not have yet is downloaded, checked against the
+    sha256 in the index of the source, and uploaded with the credentials
+    `emforge upload` uses (they must be valid for the target channel). A file
+    that fails does not stop the others. Exits with code 1 if a file failed or
+    something asked for is not in the source.
+
+    The copies have no attestation: this run did not build them. Nothing is
+    deleted from the source; to do that afterwards use `emforge delete` (these
+    files) or `emforge prune-channel` (only replaced builds).
+
+    Parameters
+    ----------
+    what
+        Package names (all their builds), or files as
+        <platform folder>/<file name>, e.g. noarch/foo-1.0-h123_0.conda.
+    to
+        Channel to copy to, e.g. emscripten-forge/my-channel. It has to exist.
+    from_
+        Channel to copy from; default is the upload channel in emforge.toml.
+    recipes
+        Also copy the packages of every recipe in this folder, e.g.
+        recipes/recipes_native; repeat for several. Native packages are copied
+        for every native platform and noarch, wasm packages of the same name
+        are not. Of the native recipes only what they produce on the machine
+        this runs on is known: a package that exists on another platform only
+        has to be named.
+    platform
+        Look for package names only in this platform folder, e.g. linux-64;
+        repeat for several (default: noarch and all wasm and native ones).
+    """
+    result = api.copy_packages(*what, to=to, source=from_, recipes=recipes, platforms=platform, config=common.config, dry_run=common.dry_run)
+    verb = "would copy" if common.dry_run else "copied"
+    lines = [f"{verb} {len(result['copied'])} package(s) from {result['from']} to {result['to']}; {len(result['existing'])} were already there"]
+    lines += [f"  {p}" for p in result["copied"]]
+    lines += [f"failed: {f['package']}: {f['error']}" for f in result["failed"]]
+    lines += [f"missing: {w} is not in the index of {result['from']} (a new upload can take 30 minutes to get there)" for w in result["missing"]]
+    _emit(common, result, lines)
+    if result["failed"] or result["missing"]:
+        raise SystemExit(1)
+
+
 @app.command
 def delete(*packages: str, common: Common = Common()):
     """Delete package files from the channel. This cannot be undone.

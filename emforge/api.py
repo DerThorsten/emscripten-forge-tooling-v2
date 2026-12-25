@@ -6,6 +6,7 @@ cannot do its job. With `dry_run` everything runs except the steps that
 change something; those are in the result instead.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -14,6 +15,8 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from http.client import HTTPException
 from pathlib import Path
 
 import networkx as nx
@@ -271,20 +274,24 @@ def _upload_files(config, runner: Runner, packages: list[Path], attestation: boo
     existing = [p for p, on_channel in zip(packages, there) if on_channel]
     packages = [p for p, on_channel in zip(packages, there) if not on_channel]
     for package in packages:
-        cmd = [config.rattler_build, "upload", "prefix", "--skip-existing", "--channel", config.upload_channel]
-        cmd += (["--generate-attestation"] if attestation else []) + [str(package)]
-        # 3 tries: the services (prefix.dev, Sigstore's log for the attestation)
-        # fail now and then for a moment (seen: Rekor HTTP error)
-        for attempt in range(3):
-            try:
-                runner.run(cmd)
-                break
-            except Error:
-                if attempt == 2:
-                    raise
-                print(f"upload of {package.name} failed, trying again in 30 s", file=sys.stderr)
-                time.sleep(30)
+        _upload_file(config, runner, package, attestation)
     return packages, existing
+
+
+def _upload_file(config, runner: Runner, package: Path, attestation: bool = False) -> None:
+    cmd = [config.rattler_build, "upload", "prefix", "--skip-existing", "--channel", config.upload_channel]
+    cmd += (["--generate-attestation"] if attestation else []) + [str(package)]
+    # 3 tries: the services (prefix.dev, Sigstore's log for the attestation)
+    # fail now and then for a moment (seen: Rekor HTTP error)
+    for attempt in range(3):
+        try:
+            runner.run(cmd)
+            break
+        except Error:
+            if attempt == 2:
+                raise
+            print(f"upload of {package.name} failed, trying again in 30 s", file=sys.stderr)
+            time.sleep(30)
 
 
 def build(
@@ -847,6 +854,108 @@ def prune(*subdirs: str, config=CONFIG, dry_run: bool = False) -> dict:
 NATIVE_SUBDIRS = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64", "win-64"]
 
 
+def _all_subdirs(config) -> list[str]:
+    """Every platform folder our channel may have."""
+    return sorted({p for d in config.recipe_dirs for p in d.platforms} | {"noarch", *NATIVE_SUBDIRS})
+
+
+def _index_files(index: dict) -> dict[str, dict]:
+    """File name -> record, for every package in an index."""
+    return {**index.get("packages", {}), **index.get("packages.conda", {})}
+
+
+def _with_channel(config, channel: str):
+    """The config with `channel` as our channel: a name at prefix.dev (owner/channel) or a url."""
+    channel = channel.rstrip("/")
+    url = channel if "://" in channel else f"https://prefix.dev/{channel}"
+    return replace(config, channels=[url, *config.channels[1:]], upload_channel=channel.removeprefix("https://prefix.dev/"))
+
+
+def copy_packages(
+    *what: str,
+    to: str,
+    source: str | None = None,
+    recipes: list[str] = [],
+    platforms: list[str] = [],
+    config=CONFIG,
+    dry_run: bool = False,
+) -> dict:
+    """Copy package files from one prefix.dev channel to another; nothing is built or deleted.
+
+    `what`: package names (all their builds) or files as <platform folder>/<file name>.
+    `recipes`: also the packages of every recipe in these folders. `source`,
+    `to`: channels (owner/channel, or a url); default source: the upload
+    channel. `platforms`: look for package names only in these platform
+    folders. The result lists the files `copied`, those left out because `to`
+    has them (`existing`), those that `failed` (with the `error`; the rest is
+    still copied) and what of the request is not in the source (`missing`).
+    """
+    # Package name -> the platform folders it is taken from, for `recipes`: a
+    # native and a wasm recipe may produce the same name (r-httpuv). A native
+    # package is taken for every native platform, not only for this machine.
+    built: dict[str, set] = {}
+    if recipes:
+        config, outputs, _ = _load(config, None)
+        for recipe in recipes:
+            folder = next((f.resolve() for f in (Path(recipe), config.root / recipe) if f.is_dir()), None)
+            here = [o for o in outputs if folder and o.recipe_dir.resolve().is_relative_to(folder)]
+            if not here:
+                raise Error(f"error: no recipe in {recipe}; run `emforge list` to see all packages and their folders")
+            for o in here:
+                built.setdefault(o.name, {"noarch"}).update(NATIVE_SUBDIRS if o.platform in NATIVE_SUBDIRS else [o.platform])
+        built = {name: subdirs for name, subdirs in built.items() if name not in what}
+        what += tuple(built)
+    else:
+        config = config_module.load(Path(config))
+    if not what:
+        raise Error("error: nothing to copy; name packages or files, or pass --recipes <folder>")
+    origin = _with_channel(config, source) if source else config
+    target = _with_channel(config, to)
+    runner = Runner(dry_run)
+
+    # (a file is looked up in its own folder, whatever `platforms` says)
+    platforms = platforms or _all_subdirs(config)
+    subdirs = {w.split("/")[0] for w in what if "/" in w} | (set(platforms) if any("/" not in w for w in what) else set())
+    records = {f"{subdir}/{name}": record for subdir in sorted(subdirs)
+               for name, record in _index_files(_channel_index(origin, subdir)).items()}
+    if not records:
+        raise Error(f"error: no packages in {', '.join(sorted(subdirs))} of {origin.channels[0]}; check --from and --platform")
+    by_name: dict[str, list[str]] = {}
+    for file, record in records.items():
+        if file.split("/")[0] in built.get(record["name"], platforms) and file.split("/")[0] in platforms:
+            by_name.setdefault(record["name"], []).append(file)
+    found = {w: [w] if w in records else by_name.get(w, []) for w in dict.fromkeys(what)}
+    files = sorted({file for matches in found.values() for file in matches})
+
+    if not _channel_index(target, "noarch"):
+        print(f"note: {target.channels[0]} has no index: it is new and empty, or does not exist "
+              "(emforge does not create channels)", file=sys.stderr)
+    existing = [file for file, there in zip(files, _present(target, [tuple(f.split("/")) for f in files])) if there]
+    copied, failed = [], []
+    for file in sorted(set(files) - set(existing)):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / file
+            try:
+                runner.download(f"{origin.channels[0]}/{file}", package)
+                if not dry_run:
+                    with open(package, "rb") as content:
+                        sha256 = hashlib.file_digest(content, "sha256").hexdigest()
+                    if sha256 != records[file].get("sha256"):
+                        raise Error(f"error: the downloaded file has sha256 {sha256}, the index says {records[file].get('sha256')}")
+                _upload_file(target, runner, package)
+                copied.append(file)
+            except (Error, OSError, HTTPException) as error:
+                failed.append({"package": file, "error": f"{error}; run the same `emforge copy` again, it skips what is copied"})
+    return {
+        "from": origin.upload_channel,
+        "to": target.upload_channel,
+        "copied": copied,
+        "existing": existing,
+        "failed": failed,
+        "missing": [w for w, matches in found.items() if not matches],
+    }
+
+
 def prune_channel(*subdirs: str, names: list[str] | None = None, config=CONFIG, dry_run: bool = False) -> dict:
     """Delete the builds on our channel that a newer build of them replaces. This cannot be undone.
 
@@ -864,11 +973,9 @@ def prune_channel(*subdirs: str, names: list[str] | None = None, config=CONFIG, 
     """
     config = config_module.load(Path(config))
     runner = Runner(dry_run)
-    platforms = {p for d in config.recipe_dirs for p in d.platforms}
     records = []  # every folder: a pin may cross folders
-    for subdir in sorted(platforms | {"noarch", *NATIVE_SUBDIRS}):
-        index = _channel_index(config, subdir)
-        for file_name, r in {**index.get("packages", {}), **index.get("packages.conda", {})}.items():
+    for subdir in _all_subdirs(config):
+        for file_name, r in _index_files(_channel_index(config, subdir)).items():
             build = r["build"].split("_")  # the build number is one token of it, mostly the last
             if str(r["build_number"]) in build:
                 build.pop(len(build) - 1 - build[::-1].index(str(r["build_number"])))

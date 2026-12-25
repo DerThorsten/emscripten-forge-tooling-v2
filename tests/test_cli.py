@@ -4,6 +4,7 @@ Nothing is built or uploaded; rendering is real, everything with an effect
 runs with --dry-run.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -309,6 +310,74 @@ def test_prune_channel_dry_run(repo):
     assert emforge(repo, "prune-channel", "noarch", "--dry-run") == {
         "channel": "test-channel", "deleted": [], "partial": [],
         "required": [{"package": "noarch/libn-1.0-pyh0e0e0e0_0.conda", "by": w + "libc-1.0-h0c0c0c0_0.conda"}]}
+
+
+def test_copy(repo, tmp_path):
+    source, target = tmp_path / "source", tmp_path / "target"
+    index = {}
+    for file, name in [
+        ("linux-64/mytool-1.0-h1_0.conda", "mytool"),
+        ("noarch/mytool-1.0-h2_0.conda", "mytool"),
+        ("emscripten-wasm32/mytool-1.0-h3_0.conda", "mytool"),
+        ("linux-64/mytool-extra-1.0-h1_0.conda", "mytool-extra"),
+        ("linux-64/there-1.0-h1_0.conda", "there"),
+        ("linux-64/bad-1.0-h1_0.conda", "bad"),
+    ]:
+        subdir, file_name = file.split("/")
+        (source / subdir).mkdir(parents=True, exist_ok=True)
+        (source / file).write_text(file)
+        sha256 = "0" * 64 if name == "bad" else hashlib.sha256(file.encode()).hexdigest()
+        index.setdefault(subdir, {})[file_name] = {"name": name, "sha256": sha256}
+    for subdir, packages in index.items():
+        (source / subdir / "repodata.json").write_text(json.dumps({"packages.conda": packages}))
+    (target / "linux-64").mkdir(parents=True)
+    (target / "linux-64/there-1.0-h1_0.conda").write_text("")
+    # a rattler-build that "uploads" by writing down its arguments and the file;
+    # it renders for real
+    uploads = tmp_path / "uploads"
+    fake = tmp_path / "fake-rattler-build"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "if '--render-only' in sys.argv:\n"
+        f"    os.execv({shutil.which('rattler-build')!r}, sys.argv)\n"
+        f"open({str(uploads)!r}, 'a').write(' '.join(sys.argv[1:-1]) + ' ' + open(sys.argv[-1]).read() + '\\n')\n"
+    )
+    fake.chmod(0o755)
+    config = repo / "emforge.toml"
+    config.write_text(f'rattler_build = "{fake}"\n' + config.read_text())
+
+    def copy(*args):
+        cmd = ["emforge", "copy", *args, "--from", source.as_uri(), "--to", target.as_uri(), "--json", "--config", str(config)]
+        run = subprocess.run(cmd, capture_output=True, text=True)
+        return run.returncode, json.loads(run.stdout) if run.stdout else None, run.stderr
+
+    wasm, linux, noarch = "emscripten-wasm32/mytool-1.0-h3_0.conda", "linux-64/mytool-1.0-h1_0.conda", "noarch/mytool-1.0-h2_0.conda"
+    upload = f"upload prefix --skip-existing --channel {target.as_uri()} "
+
+    # --dry-run: the uploads are only printed
+    code, result, stderr = copy("mytool", "there", "--dry-run")
+    assert code == 0 and not uploads.exists()
+    assert result == {"from": source.as_uri(), "to": target.as_uri(), "copied": [wasm, linux, noarch],
+                      "existing": ["linux-64/there-1.0-h1_0.conda"], "failed": [], "missing": []}
+    assert stderr.count(upload) == 3
+    assert copy("mytool", "--platform", "noarch", "--dry-run")[1]["copied"] == [noarch]
+    # an exact file, also outside of --platform
+    assert copy(linux, "--platform", "noarch", "--dry-run")[1]["copied"] == [linux]
+    # a folder stands for the packages of its recipes: mytool is native there, so not the wasm one
+    assert copy("--recipes", "recipes/recipes_native", "--dry-run")[1]["copied"] == [linux, noarch]
+
+    # a wrong checksum and an unknown name are reported, the rest is copied
+    code, result, _ = copy("bad", "mytool", "nope", "linux-64/nope-1.0-h1_0.conda")
+    assert code == 1
+    assert result["copied"] == [wasm, linux, noarch] and result["missing"] == ["nope", "linux-64/nope-1.0-h1_0.conda"]
+    (failed,) = result["failed"]
+    assert failed["package"] == "linux-64/bad-1.0-h1_0.conda" and "sha256" in failed["error"] and "run the same" in failed["error"]
+    assert uploads.read_text().splitlines() == [upload + wasm, upload + linux, upload + noarch]
+
+    # nothing asked for; a source without packages
+    assert "nothing to copy" in copy()[2]
+    assert "check --from" in copy("mytool", "--platform", "osx-64")[2]
 
 
 def test_delete_dry_run(repo):
