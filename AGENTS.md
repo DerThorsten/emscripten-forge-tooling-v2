@@ -63,8 +63,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 ## What exists
 
 Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `prune`, `prune-channel`, `delete`, `lint`, `bump`,
-`port add`, `port status`, `port update`, `port try`. Planned: opening pull
-requests for version updates.
+`port add`, `port status`, `port update`, `port try`.
 
 - `port add` (so also `port try`) applies the ad-hoc fixes in `FIXES` of
   `emforge/port.py` to the copied `recipe.yaml` and reports each one that
@@ -102,7 +101,20 @@ requests for version updates.
   still opts out. Prereleases are never taken. It only changes files in the
   working tree. It does not look at the pins in the variant file, and it
   cannot update a recipe whose version is computed or whose url needs more
-  than the version (sqlite, python).
+  than the version (sqlite, python). `--limit N`: at most N recipes, the
+  others are reported as `outdated`.
+- `bump --pull-requests` leaves the working tree alone and opens one pull
+  request per outdated recipe instead: branch `bump/<name>-<version>` from
+  the default branch (which must be checked out, without changes), one
+  commit, `<name> <old> -> <new>`. `<name>` is the shortest package name of
+  the recipe. Nothing is remembered: GitHub is asked for all pull requests,
+  and a version whose branch has one, open, merged or closed (declined), is
+  skipped with that reason; it does not count for `--limit`. The first git
+  or GitHub error stops the run (status `failed`, exit code 1). Not done:
+  rebuilding dependents, the pins in the variant file, several recipes in
+  one pull request (recipes that must be updated together, like the llvm
+  ones, get one each), closing the pull request of a version when a newer
+  one is proposed.
 
 - `[port] prefixed = "<folder>"` in emforge.toml: a folder in the recipes
   repo with our fixed versions of old recipes that do not work unchanged,
@@ -227,8 +239,9 @@ requests for version updates.
 - `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/verify.py`: rules checked on built packages.
 - `emforge/prefix.py`: deletes a package file from the prefix.dev channel, with
-  an API key or the trusted-publishing identity of the GitHub workflow. The
-  only GitHub-specific code.
+  an API key or the trusted-publishing identity of the GitHub workflow.
+- `emforge/github.py`: pull requests, with `git` and the `gh` command. This and
+  the identity in `prefix.py` are the only GitHub-specific code.
 - `emforge/runner.py`: the only place with outside effects; implements `--dry-run`.
 - `emforge/api.py`: the Python API, one function per command (also importable
   as `emforge.<name>`). Takes the config path, returns plain data (what
@@ -241,7 +254,9 @@ requests for version updates.
 
 - Several recipes may produce the same package name in different versions
   (python 3.14 and 3.15). The graph has one node per name, so `dependents` and
-  `build` treat all versions of a name together.
+  `build` treat all versions of a name together. `bump --pull-requests` names
+  the branch after the package, so if two such recipes go to the same version
+  only the first gets a pull request.
 - `lint` works on recipes, before a build; it has two rules
   (`duplicate-package`, `noarch-in-wasm`).
 - `verify` works on the built packages in the output folder, after the build

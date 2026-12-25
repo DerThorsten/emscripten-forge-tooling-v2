@@ -19,9 +19,10 @@ from pathlib import Path
 import networkx as nx
 from rattler import BuildString, MatchSpec, PackageRecord, Version
 
-from . import Error, port
+from . import Error, github, port
 from . import config as config_module
-from .bump import bump as bump_recipe
+from .bump import check as check_version
+from .bump import update as update_recipe
 from .graph import build_graph, build_order
 from .graph import dependents as graph_dependents
 from .lint import lint as lint_rules
@@ -163,15 +164,21 @@ def status(*names: str, platform: str | None = None, config=CONFIG) -> dict:
     return {"channel": config.channels[0], "packages": packages, "summary": summary}
 
 
-def bump(*names: str, config=CONFIG, dry_run: bool = False) -> list[dict]:
+def bump(*names: str, pull_requests: bool = False, limit: int | None = None, config=CONFIG, dry_run: bool = False) -> list[dict]:
     """Update recipes to the newest released version of their source.
 
     `names`: package names or folders with recipes (default: all recipes).
-    One entry per recipe: its `status` (updated, up to date, skipped, unknown),
-    the `current` version, the `latest` one and the `version` it was updated
-    to, and the `reason` when it was skipped or the newest version is not
-    known. Only the recipe files are changed; nothing is committed. See
+    One entry per recipe: its `status` (updated, up to date, skipped, unknown,
+    outdated: not updated because of `limit`), the `current` version, the
+    `latest` one and the `version` it was updated to, and the `reason` when it
+    was skipped or the newest version is not known. `limit`: update at most so
+    many recipes. Only the recipe files are changed; nothing is committed. See
     `emforge/bump.py` for what a recipe can say about its updates.
+
+    `pull_requests`: instead of changing the working tree, open one pull
+    request per recipe (status `opened`, with its `branch` and `title`). A
+    recipe whose branch already has one, open, merged or closed, is skipped.
+    Stops at the first git or GitHub error (status `failed`).
     """
     config, outputs, graph = _load(config, None)
     wanted = set(build_order(graph, _package_names(config, outputs, names) or None))
@@ -180,9 +187,54 @@ def bump(*names: str, config=CONFIG, dry_run: bool = False) -> list[dict]:
         if output.name in wanted:
             recipes.setdefault(output.recipe_dir, []).append(output)
     runner = Runner(dry_run)
+    if pull_requests:  # (first: it fails if this cannot work)
+        base = github.default_branch(runner, config.root)
+        existing = github.pull_requests(runner, config.root)
+    groups = [recipes[recipe_dir] for recipe_dir in sorted(recipes)]
     with ThreadPoolExecutor() as pool:
-        results = list(pool.map(lambda group: bump_recipe(config, runner, group), recipes.values()))
-    return [r | {"recipe": os.path.relpath(r["recipe"], config.root)} for r in sorted(results, key=lambda r: r["recipe"])]
+        results = list(pool.map(lambda group: check_version(runner, group), groups))
+        outdated = [i for i, r in enumerate(results) if r["status"] == "outdated"]
+        if not pull_requests:
+            outdated = outdated[:limit]
+            updated = pool.map(lambda i: update_recipe(config, runner, groups[i], results[i]), outdated)
+            for i, result in zip(outdated, updated):
+                results[i] = result
+    for result in results:
+        result["recipe"] = os.path.relpath(result["recipe"], config.root)
+    if pull_requests:
+        opened = 0
+        for i in outdated:
+            results[i] = _bump_pull_request(config, runner, groups[i], results[i], base, existing, opened == limit)
+            opened += results[i]["status"] in ("opened", "would open")
+            if results[i]["status"] == "failed":
+                break
+    return results
+
+
+def _bump_pull_request(config, runner: Runner, outputs: list[Output], entry: dict, base: str, existing: dict, full: bool) -> dict:
+    """Open the pull request for one outdated recipe, unless there is one or the limit is reached (`full`)."""
+    name = min(entry["packages"], key=len)  # (of libtorch and pytorch: pytorch)
+    branch = f"bump/{name}-{entry['version']}"
+    title = f"{name} {entry['current']} -> {entry['version']}"
+    if branch in existing:
+        return entry | {"status": "skipped", "reason": f"has a pull request already ({existing[branch]})"}
+    if full:
+        return entry
+    result = update_recipe(config, runner, outputs, entry)
+    if result["status"] == "unknown":
+        return result
+    body = (
+        f"Updates `{entry['recipe']}` ({', '.join(entry['packages'])}) to the newest release: version, checksums, build number 0.\n\n"
+        "Not done: packages that depend on it are not rebuilt, pins in the variant file are not changed.\n\n"
+        "Close this pull request to decline this version; it is not proposed again."
+    )
+    result |= {"status": "would open" if runner.dry_run else "opened", "branch": branch, "title": title}
+    try:
+        github.open_pull_request(runner, config.root, base, branch, outputs[0].recipe_dir / "recipe.yaml", title, body)
+    except Error as error:
+        return result | {"status": "failed", "reason": str(error)}
+    existing[branch] = "opened in this run"  # (two recipes may produce the same package name)
+    return result
 
 
 def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None:

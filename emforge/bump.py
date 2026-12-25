@@ -82,21 +82,27 @@ def allowed(allow: str, current: str, version: str) -> bool:
     return True
 
 
-def bump(config: Config, runner: Runner, outputs: list[Output]) -> dict:
-    """Update the recipe of `outputs` (all of one recipe); returns what was done and why."""
+def _version_line(text: str) -> re.Match | None:
+    return re.search(r"^(\s+version:\s*['\"]?)(" + VERSION + r")(['\"]?[ \t]*(?:#.*)?)$", text, re.MULTILINE)
+
+
+def check(runner: Runner, outputs: list[Output]) -> dict:
+    """Is there a newer version for the recipe of `outputs` (all of one recipe)?
+
+    `status` is `outdated` if so (`version`: the one to update to), else it
+    says with `reason` why not.
+    """
     first = outputs[0]
-    path = first.recipe_dir / "recipe.yaml"
-    text = path.read_text()
     entry = {"recipe": str(first.recipe_dir), "packages": sorted({o.name for o in outputs})}
 
-    def done(status, reason=None, **more):
-        return entry | {"status": status} | ({"reason": reason} if reason else {}) | more
+    def done(status, reason=None):
+        return entry | {"status": status} | ({"reason": reason} if reason else {})
 
     settings = first.extra.get("version-updates") or {}
     allow = "none" if first.extra.get("skip-auto-updates") else str(settings.get("allow", "major"))
     if allow == "none":
         return done("skipped", settings.get("reason") or "the recipe opts out of version updates")
-    line = re.search(r"^(\s+version:\s*['\"]?)(" + VERSION + r")(['\"]?[ \t]*(?:#.*)?)$", text, re.MULTILINE)
+    line = _version_line((first.recipe_dir / "recipe.yaml").read_text())
     if not line or line[2] != first.version:
         return done("unknown", "the version is not a plain value in the recipe's context")
     entry["current"] = current = line[2]
@@ -115,10 +121,22 @@ def bump(config: Config, runner: Runner, outputs: list[Output]) -> dict:
     newer = [v for v in newer if allowed(allow, current, v)]
     if not newer:
         return done("skipped", settings.get("reason") or f"the recipe only allows {allow} updates")
-    entry["version"] = version = newer[-1]
+    entry["version"] = newer[-1]
+    return done("outdated")
+
+
+def update(config: Config, runner: Runner, outputs: list[Output], entry: dict) -> dict:
+    """Update the recipe of `outputs` to the version `check` found; returns `entry` with the new status."""
+    first, version = outputs[0], entry["version"]
+    path = first.recipe_dir / "recipe.yaml"
+    text = path.read_text()
+
+    def done(status, reason=None):
+        return entry | {"status": status} | ({"reason": reason} if reason else {})
 
     # The new checksums: render a copy of the recipe with the new version
     # (the urls are made from it) and download what changed.
+    line = _version_line(text)
     text = text[: line.start(2)] + version + text[line.end(2) :]
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(shutil.copytree(first.recipe_dir, Path(folder) / first.recipe_dir.name))
