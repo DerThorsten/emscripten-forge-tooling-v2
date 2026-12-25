@@ -171,7 +171,8 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, con
     One entry per recipe: its `status` (updated, up to date, skipped, unknown,
     outdated: not updated because of `limit`), the `current` version, the
     `latest` one and the `version` it was updated to, and the `reason` when it
-    was skipped or the newest version is not known. `limit`: update at most so
+    was skipped or the newest version is not known; `found_by: probing` if the
+    source has no list of versions and the next ones were tried. `limit`: update at most so
     many recipes. Only the recipe files are changed; nothing is committed. See
     `emforge/bump.py` for what a recipe can say about its updates.
 
@@ -192,7 +193,7 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, con
         existing = github.pull_requests(runner, config.root)
     groups = [recipes[recipe_dir] for recipe_dir in sorted(recipes)]
     with ThreadPoolExecutor() as pool:
-        results = list(pool.map(lambda group: check_version(runner, group), groups))
+        results = list(pool.map(lambda group: check_version(config, runner, group), groups))
         outdated = [i for i, r in enumerate(results) if r["status"] == "outdated"]
         if not pull_requests:
             outdated = outdated[:limit]
@@ -226,7 +227,8 @@ def _bump_pull_request(config, runner: Runner, outputs: list[Output], entry: dic
     body = (
         f"Updates `{entry['recipe']}` ({', '.join(entry['packages'])}) to the newest release: version, checksums, build number 0.\n\n"
         "Not done: packages that depend on it are not rebuilt, pins in the variant file are not changed.\n\n"
-        "Close this pull request to decline this version; it is not proposed again."
+        + ("The version was found by probing (is there a file for the next version?); there may be a newer one.\n\n" if "found_by" in entry else "")
+        + "Close this pull request to decline this version; it is not proposed again."
     )
     result |= {"status": "would open" if runner.dry_run else "opened", "branch": branch, "title": title}
     try:

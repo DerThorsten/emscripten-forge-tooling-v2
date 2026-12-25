@@ -15,9 +15,9 @@ import urllib.request
 from . import Error
 
 
-def open_url(url: str):
+def open_url(url: str, timeout: float | None = None):
     # (prefix.dev answers 403 to Python's default User-Agent)
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "emforge"}))
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "emforge"}), timeout=timeout)
 
 
 class Runner:
