@@ -1,7 +1,7 @@
 """Update a recipe to the newest released version of its source.
 
 The newest version is looked up where the source comes from: PyPI, npm, CRAN,
-or the tags of its git repository. For any other url the next versions are
+ftp.gnu.org or the tags of its git repository. For any other url the next versions are
 tried: is there a file (`probe`)? What a recipe allows is in its `extra`
 section:
 
@@ -19,13 +19,16 @@ the build number (back to 0). If the file has a new name at PyPI (foo-bar-1.0
 -> foo_bar-2.0), its name in the url is changed too.
 """
 
+import collections
 import hashlib
 import json
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 from .config import Config
@@ -36,6 +39,8 @@ VERSION = r"\d+(?:[.-]\d+)*"  # (1.8-5: R packages, imagemagick)
 PYPI = r"https://(?:pypi\.io|pypi\.org|pypi\.python\.org|files\.pythonhosted\.org)/packages/source/./([^/]+)/"
 TIMEOUT = 20  # seconds without an answer
 MAX_PROBES = 30  # files asked for per recipe
+
+_host_locks = collections.defaultdict(threading.Lock)  # for one request at a time per server
 
 
 def _key(version: str) -> tuple[int, ...]:
@@ -92,9 +97,14 @@ def index_versions(url: str) -> list[str] | None:
         # (only says the newest version)
         with open_url(f"https://cran.r-project.org/web/packages/{match[1]}/DESCRIPTION", timeout=TIMEOUT) as response:
             versions = re.findall(r"^Version:\s*(\S+)", response.read().decode(errors="replace"), re.MULTILINE)
+    elif match := re.match(r"(https://ftp\.gnu\.org/.+/)([^/]+?-)" + VERSION + r"(\.tar\.\w+)$", url):
+        # (the listing of the folder; probing is too much for this server: it stops answering)
+        with _host_locks["ftp.gnu.org"], open_url(match[1], timeout=TIMEOUT) as response:
+            versions = re.findall(f'"{re.escape(match[2])}({VERSION}){re.escape(match[3])}"', response.read().decode(errors="replace"))
     else:
         return None
-    return [v for v in versions if re.fullmatch(VERSION, v)]
+    # (nothing at all: not understood, which is not "nothing newer")
+    return [v for v in versions if re.fullmatch(VERSION, v)] or None
 
 
 def allowed(allow: str, current: str, version: str) -> bool:
@@ -137,7 +147,8 @@ def probe(exists, current: str, allow: str) -> list[str]:
 
 def _file_exists(url: str) -> bool:
     try:
-        open_url(url, timeout=TIMEOUT).close()
+        with _host_locks[urllib.parse.urlsplit(url).netloc]:
+            open_url(url, timeout=TIMEOUT).close()
     except urllib.error.HTTPError as error:
         if error.code in (403, 404, 410):  # (403: S3, for a file that is not there)
             return False

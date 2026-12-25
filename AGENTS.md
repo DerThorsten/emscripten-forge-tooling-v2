@@ -94,11 +94,11 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
 
 - `bump` updates recipes to the newest released version of their source
   (version, checksums, build number back to 0), looked up at PyPI (only
-  versions with an sdist; its new file name goes into the url), npm, CRAN or
-  in the tags of the source's git repository (read from the url; only tags
+  versions with an sdist; its new file name goes into the url), npm, CRAN,
+  ftp.gnu.org (the listing of the folder) or in the tags of the source's git repository (read from the url; only tags
   that look like the one of the current version). Any other url: the next
   patch, minor and major versions are rendered into the recipe and asked for
-  (at most 30 requests), going on from the newest that is there. The result
+  (at most 30 requests, one at a time per server), going on from the newest that is there. The result
   says `found_by: probing`; `up to date` then only means that none of the
   next versions is there, a skipped number hides what comes after it.
   `--dry-run` shows what is out of

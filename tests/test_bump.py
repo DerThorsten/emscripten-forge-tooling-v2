@@ -49,11 +49,13 @@ def test_index_versions(monkeypatch):
         ),
         "https://registry.npmjs.org/@a/foo": json.dumps({"versions": {"0.0.4": {}, "0.0.5": {}, "1.0.0-beta.1": {}}}),
         "https://cran.r-project.org/web/packages/MASS/DESCRIPTION": "Package: MASS\nVersion: 7.3-66\nDepends: R\n",
+        "https://ftp.gnu.org/gnu/sed/": '<a href="sed-4.9.tar.xz">sed-4.9.tar.xz</a> <a href="sed-4.9.tar.xz.sig">x</a> <a href="sed-4.10.tar.xz">x</a>',
     }
-    monkeypatch.setattr(MODULE, "open_url",lambda url, timeout: io.BytesIO(answers[url].encode()))
+    monkeypatch.setattr(MODULE, "open_url", lambda url, timeout: io.BytesIO(answers[url].encode()))
     assert index_versions("https://pypi.io/packages/source/f/foo/foo-1.0.tar.gz") == ["1.0", "1.4"]  # (1.2 has no source)
     assert index_versions("https://registry.npmjs.org/@a/foo/-/foo-0.0.4.tgz") == ["0.0.4", "0.0.5"]
     assert index_versions("https://cran.r-project.org/src/contrib/MASS_7.3-60.tar.gz") == ["7.3-66"]
+    assert index_versions("https://ftp.gnu.org/gnu/sed/sed-4.9.tar.xz") == ["4.9", "4.10"]
     assert index_versions("https://example.org/foo-1.0.tar.gz") is None
 
 
@@ -163,7 +165,7 @@ def web(monkeypatch):
             raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
         return io.BytesIO(files[url])
 
-    monkeypatch.setattr(MODULE, "open_url",open_url)
+    monkeypatch.setattr(MODULE, "open_url", open_url)
     return files
 
 
@@ -189,7 +191,7 @@ def test_probing(repo, web):
 
 def test_probing_a_server_that_has_every_file(repo, web, monkeypatch):
     source(repo, "1.2.3", "https://example.org/up-${{ version }}.tar.gz")
-    monkeypatch.setattr(MODULE, "open_url",lambda url, timeout: io.BytesIO(b"<html>not found</html>"))
+    monkeypatch.setattr(MODULE, "open_url", lambda url, timeout: io.BytesIO(b"<html>not found</html>"))
     result, _ = bump(repo)
     assert result["status"] == "unknown" and "does not say which versions exist" in result["reason"]
 
