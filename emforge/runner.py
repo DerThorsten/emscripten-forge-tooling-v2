@@ -62,7 +62,8 @@ class Runner:
         # short for an agent to read (set the variable yourself for another style)
         env = {"RATTLER_BUILD_LOG_STYLE": "plain"} | os.environ
         if log is None:
-            code = subprocess.run(cmd, cwd=cwd, env=env).returncode
+            # (its output goes to stderr: stdout is for our result, `--json`)
+            code = subprocess.run(cmd, cwd=cwd, env=env, stdout=2).returncode
         else:
             log.parent.mkdir(parents=True, exist_ok=True)
             with open(log, "w") as file, subprocess.Popen(

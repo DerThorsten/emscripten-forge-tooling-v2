@@ -191,7 +191,7 @@ def build(
 
 
 @app.command
-def bump(*names: str, common: Common = Common()):
+def bump(*names: str, pull_requests: bool = False, limit: int | None = None, common: Common = Common()):
     """Update recipes to the newest released version of their source.
 
     Looks the version up at PyPI or in the tags of the source's git
@@ -207,14 +207,24 @@ def bump(*names: str, common: Common = Common()):
     ----------
     names
         Only these: package names, or folders with recipes (default: all).
+    pull_requests
+        Open one pull request per recipe, from a branch
+        bump/<package>-<version>, instead of changing the files here. Needs
+        `gh` and the default branch checked out without changes. A version
+        that has a pull request already, also a merged or closed one, is
+        skipped. Exits with code 1 if one cannot be opened.
+    limit
+        Update (or open pull requests for) at most this many recipes.
     """
-    results = api.bump(*names, config=common.config, dry_run=common.dry_run)
+    results = api.bump(*names, pull_requests=pull_requests, limit=limit, config=common.config, dry_run=common.dry_run)
     lines = []
     for r in results:
         if r["status"] != "up to date":
             versions = f" {r['current']} -> {r.get('version') or r['latest']}" if "latest" in r else ""
             lines.append(f"{r['status']}: {r['recipe']}{versions}" + (f" ({r['reason']})" if "reason" in r else ""))
     _emit(common, results, lines + [f"{sum(r['status'] == 'up to date' for r in results)} recipe(s) are up to date"])
+    if any(r["status"] == "failed" for r in results):
+        raise SystemExit(1)
 
 
 @app.command
