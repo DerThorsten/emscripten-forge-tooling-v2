@@ -12,6 +12,7 @@ class Error(Exception):
 from .api import (  # noqa: E402  (Error has to exist first)
     build,
     bump,
+    copy_packages,
     delete,
     dependents,
     lint,

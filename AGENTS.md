@@ -62,7 +62,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `prune`, `prune-channel`, `delete`, `lint`, `bump`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`,
 `port add`, `port status`, `port update`, `port try`.
 
 - `port add` (so also `port try`) applies the ad-hoc fixes in `FIXES` of
@@ -214,6 +214,19 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
   a command of its own, not an option of `prune`: it deletes on the channel
   (cannot be undone), has other arguments (`--name`) and another result
   (`deleted`, `required` with the package that requires each).
+- `copy` (`copy_packages` in the API) copies package files from one
+  prefix.dev channel to another, e.g. to move the native packages to their
+  own channel. What to copy comes from the source's index (names) or is
+  given as files; what the target has is asked per file, as `upload` does.
+  A file is downloaded, checked against the index's sha256 and uploaded as
+  `upload` does it, without attestation (this run did not build it). A failed
+  file does not stop the others. Nothing is deleted from the source.
+  Folders are an option (`--recipes`), not positional, because only then the
+  recipes have to be rendered; a name is then only taken from the platform
+  folders those recipes build for (r-httpuv has a native and a wasm recipe).
+  Native recipes are only rendered for the machine this runs on, so packages
+  that only another platform has must be named. A channel that does not exist cannot be told from an empty one
+  (both 404), so `copy` only prints a note.
 - `build` does not pass `--skip-existing` on its own; the workflows do, with
   `--extra=--skip-existing=all`.
 - rattler-build runs with `RATTLER_BUILD_LOG_STYLE=plain` (no boxes around
