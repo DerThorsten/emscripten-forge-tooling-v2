@@ -1,16 +1,21 @@
 """Version updates. A local git repository with tags and local files stand in for the upstream project."""
 
 import hashlib
+import io
+import json
 import shutil
 import subprocess
+import sys
+import urllib.error
 from pathlib import Path
 
 import pytest
 
 import emforge
-from emforge.bump import allowed, tag_versions
+from emforge.bump import MAX_PROBES, allowed, index_versions, next_versions, probe, repository, tag_versions
 
 DATA = Path(__file__).parent / "data" / "repo"
+MODULE = sys.modules["emforge.bump"]  # (`emforge.bump` is the function)
 
 
 def test_tags():
@@ -18,6 +23,51 @@ def test_tags():
     assert tag_versions(tags, "1.2.3") == ["1.2.3", "1.3.0"]
     assert tag_versions(["R_2_6_4", "R_2_7_0"], "2.6.4") == ["2.6.4", "2.7.0"]
     assert tag_versions(tags, "1.0.0") is None  # the current version has no tag
+    assert tag_versions(["v10.1.0", "v10.1.1", "v3201", "v11010"], "10.1.0") == ["10.1.0", "10.1.1"]
+    assert tag_versions(["1.7.5rel", "1.7.6rel", "1.8.0rc1"], "1.7.5") == ["1.7.5", "1.7.6"]
+    assert tag_versions(["release-77-1", "release-77-rc", "release-78.2"], "77.1") == ["77.1", "78.2"]
+    assert tag_versions(["2025-08-12", "2025-11-05"], "2025.08.12") == ["2025.08.12", "2025.11.05"]
+    assert tag_versions(["7.1.2-9", "7.1.2-38"], "7.1.2-9") == ["7.1.2-9", "7.1.2-38"]
+    # the current version has two tags: the one in the source url counts
+    tags = ["v1.2.1", "v1.3.0", "go/v1.2.1", "go/v9.0.0"]
+    assert tag_versions(tags, "1.2.1", "https://github.com/a/b/archive/v1.2.1.tar.gz") == ["1.2.1", "1.3.0"]
+    assert tag_versions(tags, "1.2.1") is None
+
+
+def test_repository():
+    assert repository("https://github.com/a/b/archive/v1.tar.gz") == "https://github.com/a/b"
+    assert repository("https://codeberg.org/a/b/archive/v1.tar.gz") == "https://codeberg.org/a/b"
+    assert repository("https://gitlab.com/a/forks/b/-/archive/v1/b-v1.tar.gz") == "https://gitlab.com/a/forks/b"
+    assert repository("https://ftp.gnu.org/gnu/sed/sed-4.10.tar.xz") is None
+
+
+def test_index_versions(monkeypatch):
+    sdist, wheel = {"packagetype": "sdist", "yanked": False}, {"packagetype": "bdist_wheel", "yanked": False}
+    answers = {
+        "https://pypi.org/pypi/foo/json": json.dumps(
+            {"releases": {"1.0": [sdist], "1.1": [sdist | {"yanked": True}], "1.2": [wheel], "1.3rc1": [sdist], "1.4": [sdist, wheel]}}
+        ),
+        "https://registry.npmjs.org/@a/foo": json.dumps({"versions": {"0.0.4": {}, "0.0.5": {}, "1.0.0-beta.1": {}}}),
+        "https://cran.r-project.org/web/packages/MASS/DESCRIPTION": "Package: MASS\nVersion: 7.3-66\nDepends: R\n",
+    }
+    monkeypatch.setattr(MODULE, "open_url",lambda url, timeout: io.BytesIO(answers[url].encode()))
+    assert index_versions("https://pypi.io/packages/source/f/foo/foo-1.0.tar.gz") == ["1.0", "1.4"]  # (1.2 has no source)
+    assert index_versions("https://registry.npmjs.org/@a/foo/-/foo-0.0.4.tgz") == ["0.0.4", "0.0.5"]
+    assert index_versions("https://cran.r-project.org/src/contrib/MASS_7.3-60.tar.gz") == ["7.3-66"]
+    assert index_versions("https://example.org/foo-1.0.tar.gz") is None
+
+
+def test_probe():
+    assert next_versions("1.2.3") == ["1.2.4", "1.3", "1.3.0", "2.0", "2.0.0"]
+    assert next_versions("1.09") == ["1.09.1", "1.10", "2.0"]
+    there = {"1.2.4", "1.3.0", "1.3.1", "2.0", "2.0.1", "2.2"}  # (2.2 is not found: there is no 2.1)
+    assert max(probe(there.__contains__, "1.2.3", "major")) == "2.0.1"
+    assert max(probe(there.__contains__, "1.2.3", "minor")) == "1.3.1"
+    assert max(probe(there.__contains__, "1.2.3", "patch")) == "1.2.4"
+    assert probe(there.__contains__, "3.0", "major") == []
+    asked = []
+    probe(lambda version: asked.append(version) or True, "1.2.3", "major")
+    assert len(asked) == MAX_PROBES
 
 
 def test_allowed():
@@ -101,3 +151,75 @@ def test_a_source_that_is_not_there_changes_nothing(repo):
     result, text = bump(repo)
     assert result["status"] == "unknown" and "cannot download" in result["reason"]
     assert "version: 1.2.3" in text
+
+
+@pytest.fixture
+def web(monkeypatch):
+    """The files on the web: url -> content; everything else is not there."""
+    files = {}
+
+    def open_url(url, timeout=None):
+        if url not in files:
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+        return io.BytesIO(files[url])
+
+    monkeypatch.setattr(MODULE, "open_url",open_url)
+    return files
+
+
+def source(repo, version, url, package_version="${{ version }}"):
+    """Give the recipe `up` this version and source url (yaml), and no settings."""
+    (repo / "recipes/recipes_wasm/up/recipe.yaml").write_text(
+        f"context:\n  name: up\n  version: {version}\npackage:\n  name: up\n  version: {package_version}\n"
+        f"source:\n  url: {url}\n  sha256: {'0' * 64}\nbuild:\n  number: 4\n"
+    )
+
+
+def test_probing(repo, web):
+    source(repo, "1.2.3", 'https://example.org/up/v${{ version | replace(".", "_") }}/up-${{ version }}.tar.gz')
+    web["https://example.org/up/v1_2_3/up-1.2.3.tar.gz"] = b"old"
+    result, _ = bump(repo)
+    assert result["status"] == "up to date" and result["found_by"] == "probing"
+
+    web["https://example.org/up/v1_3_0/up-1.3.0.tar.gz"] = b"new"
+    result, text = bump(repo)
+    assert (result["status"], result["version"], result["found_by"]) == ("updated", "1.3.0", "probing")
+    assert f"sha256: {hashlib.sha256(b'new').hexdigest()}\n" in text
+
+
+def test_probing_a_server_that_has_every_file(repo, web, monkeypatch):
+    source(repo, "1.2.3", "https://example.org/up-${{ version }}.tar.gz")
+    monkeypatch.setattr(MODULE, "open_url",lambda url, timeout: io.BytesIO(b"<html>not found</html>"))
+    result, _ = bump(repo)
+    assert result["status"] == "unknown" and "does not say which versions exist" in result["reason"]
+
+
+def test_probing_needs_the_version_in_the_url(repo, web):
+    source(repo, "1.2.3", "https://example.org/up-10203.tar.gz")
+    result, _ = bump(repo)
+    assert result["status"] == "unknown" and "not what the source url is made from" in result["reason"]
+
+
+def test_a_new_file_name_at_pypi(repo, web):
+    source(repo, "1.0", "https://pypi.io/packages/source/${{ name[0] }}/up-cpp/up-cpp-${{ version }}.tar.gz  # sdist")
+    files = [{"packagetype": "sdist", "yanked": False, "filename": "up_cpp-2.0.tar.gz"}]
+    web["https://pypi.org/pypi/up-cpp/json"] = json.dumps({"releases": {"2.0": files}}).encode()
+    web["https://pypi.org/pypi/up-cpp/2.0/json"] = json.dumps({"urls": files}).encode()
+    web["https://pypi.io/packages/source/u/up-cpp/up_cpp-2.0.tar.gz"] = b"new"
+    result, text = bump(repo)
+    assert result["status"] == "updated"
+    assert "  url: https://pypi.io/packages/source/${{ name[0] }}/up-cpp/up_cpp-${{ version }}.tar.gz  # sdist\n" in text
+
+
+def test_an_r_package(repo, web):
+    cran = "https://cran.r-project.org/src/contrib"
+    source(repo, "1.8-5", f"\n  - {cran}/up_${{{{ version }}}}.tar.gz\n  - {cran}/Archive/up/up_${{{{ version }}}}.tar.gz", '${{ version | replace("-", "_") }}')
+    web["https://cran.r-project.org/web/packages/up/DESCRIPTION"] = b"Package: up\nVersion: 1.8-17\n"
+    web[f"{cran}/up_1.8-17.tar.gz"] = b"new"
+    result, text = bump(repo)
+    assert (result["status"], result["current"], result["version"]) == ("updated", "1.8-5", "1.8-17")
+    assert "  version: 1.8-17\n" in text and f"sha256: {hashlib.sha256(b'new').hexdigest()}\n" in text
+
+    source(repo, "1.8.5", f"{cran}/up_${{{{ version }}}}.tar.gz")  # (its package version would be 1.8-17)
+    result, _ = bump(repo)
+    assert result["status"] == "unknown" and "replace" in result["reason"]

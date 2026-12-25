@@ -63,10 +63,14 @@ def _requirements(recipe: dict) -> dict[str, list[str]]:
 
 
 def _sources(recipe: dict) -> list[dict]:
-    """The sources with a url and a checksum, of the recipe and of its staging outputs."""
+    """The sources with a url (of several mirrors: the first) and a checksum, of the recipe and of its staging outputs."""
     sections = [recipe] + recipe.get("staging_caches", [])
     sources = [source for section in sections for source in section.get("source") or []]
-    return [{"url": s["url"], "sha256": s["sha256"]} for s in sources if isinstance(s.get("url"), str) and s.get("sha256")]
+    return [
+        {"url": s["url"] if isinstance(s["url"], str) else s["url"][0], "sha256": s["sha256"]}
+        for s in sources
+        if s.get("url") and s.get("sha256")
+    ]
 
 
 def find_recipes(config: Config) -> list[tuple[Path, str | None]]:
