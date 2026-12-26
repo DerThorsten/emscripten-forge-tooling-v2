@@ -121,7 +121,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   A group is updated in waves (one pull request with 40 recipes does not build
   within the 6 hours of a CI job): the first `--group-wave N` (10) outdated
   recipes in build order, the others are `waiting`. What a wave needs of the
-  group, for its tests too, is so in the same wave or in one before. The next
+  group, for its tests too, is so in the same wave or in one before; recipes
+  that need each other are in one wave, even if it gets larger. The next
   wave starts when every package of the members that are up to date is on the
   channel (asked per file, as `status` does) and no pull request of the group
   is open; nothing else is remembered. If a new source of a wave cannot be
@@ -204,6 +205,11 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   build with strict priority, would have the package in the newly built
   variants only and hide the others. `upload` therefore skips what the
   channel already has.
+- `build --platform <wasm platform>`: a recipe with noarch packages only is
+  built for one wasm platform and skips the others. A build for another
+  platform still builds it (as the first platform does) when a selected
+  package needs it, so both platforms of one change work alone; it does not
+  upload it, the first platform's build does.
 - `build` reports one entry per recipe build (`builds` in `--json`): status
   (built, failed, skipped, not run), seconds, the packages it wrote, and its
   log file `output/logs/<recipe folder>-<platform>.log`; a failed one also

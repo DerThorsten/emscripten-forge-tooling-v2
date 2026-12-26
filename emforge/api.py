@@ -247,7 +247,8 @@ def _next_wave(config, graph, recipes: dict, unit: list[dict], size: int, existi
     """The entries of a group, with status `waiting` for the outdated recipes that are not in its next wave.
 
     A wave is the first `size` outdated recipes in build order: what they need
-    of the group is in the same wave or was updated before. It starts when all
+    of the group (to build, at runtime, for tests) is in the same wave or was
+    updated before. It starts when all
     that was updated before is on the channel. Nothing is remembered: this
     follows from the recipes and the channel.
     """
@@ -262,7 +263,20 @@ def _next_wave(config, graph, recipes: dict, unit: list[dict], size: int, existi
     recipe_of = {o.name: recipe for recipe in outdated for o in recipes[recipe]}
     order = build_order(graph, recipe_of, group={name: name for name in graph} | recipe_of)
     order += [recipe for recipe in outdated if recipe not in order]  # (two recipes may produce the same package name)
-    wave = {recipe: i // size + 1 for i, recipe in enumerate(order)}
+    # Recipes that need each other (at runtime or for tests; build_order cut
+    # that cycle) are in one wave, even if it gets larger than `size`: the old
+    # version of one cannot be installed next to the new version of the other.
+    label = {name: name for name in graph} | recipe_of
+    needs = nx.DiGraph((label[a], label[b]) for a, b in graph.edges)
+    cycle = {recipe: i for i, members in enumerate(nx.strongly_connected_components(needs)) for recipe in members}
+    wave, number, taken = {}, 1, 0
+    for recipe in order:
+        if recipe not in wave:
+            together = [r for r in order if cycle.get(r, r) == cycle.get(recipe, recipe)]
+            if taken and taken + len(together) > size:
+                number, taken = number + 1, 0
+            wave |= dict.fromkeys(together, number)
+            taken += len(together)
     reason = f"{group}: in wave {{}} of {max(wave.values())}; each starts when the one before is on the channel"
     return [e | {"status": "waiting", "reason": reason.format(wave[e["recipe"]])} if wave.get(e["recipe"], 1) > 1 else e for e in unit]
 
@@ -396,13 +410,27 @@ def build(
     failure stops the rest; with `keep_going` the recipes that do not need the
     failed package are still built.
     """
+    config_path = config
     config, outputs, graph = _load(config, platform)
+    # A recipe with noarch packages only is built for one wasm platform and
+    # skips the others. A build for another platform takes such recipes too
+    # (`borrowed`), builds them as that one platform does if a selected
+    # package needs them, and does not upload them: the other build does.
+    borrowed = set()
+    if platform not in (None, "native"):
+        here = {o.recipe_dir for o in outputs}
+        more = [o for o in _load(config_path, None)[1] if o.platform == "noarch" and o.recipe_dir not in here]
+        borrowed = {(o.recipe_dir, o.build_for) for o in more}
+        outputs, graph = outputs + more, build_graph(outputs + more)
     runner = Runner(dry_run)
     selected = set(_package_names(config, outputs, names))
     if since:
         selected |= set(_changed_names(config, runner, outputs, since))
     if with_dependents:
         selected |= graph_dependents(graph, list(selected))
+    if borrowed:
+        lent = {o.name for o in outputs if (o.recipe_dir, o.build_for) in borrowed}
+        selected -= lent - set().union(*(nx.ancestors(graph, name) for name in selected - lent))
     absent = None
     if missing:
         candidates = [o for o in outputs if o.name in selected or not (names or since)]
@@ -442,7 +470,9 @@ def build(
         if stopped:
             entry["status"] = "not run"  # an earlier build failed
             continue
-        if recipe_names & (broken.get(None, set()) | broken.get(build_for, set())):
+        lent = (recipe_dir, build_for) in borrowed
+        stops = platform if lent else build_for  # (what a failure of this build stops)
+        if recipe_names & (broken.get(None, set()) | broken.get(stops, set())):
             entry["status"] = "skipped"  # needs a failed package
             continue
         _fetch_built_variants(config, runner, mine)
@@ -461,7 +491,7 @@ def build(
             entry["log_tail"] = lines[max(0, end - 50) : end]
             stopped = not keep_going
             needs = set().union(recipe_names, *(nx.descendants(graph, name) for name in recipe_names))
-            broken.setdefault(build_for, set()).update(needs)
+            broken.setdefault(stops, set()).update(needs)
         files = [config.output_dir / o.platform / _file_name(o) for o in mine]
         if not dry_run:
             entry["seconds"] = round(time.time() - start)
@@ -469,7 +499,7 @@ def build(
             # what this build wrote; the rest was there already (--skip-existing) or failed
             files = [f for f in files if f.exists() and f.stat().st_mtime >= start]
             entry["packages"] = sorted(f"{f.parent.name}/{f.name}" for f in files)
-        if upload and entry["status"] != "failed":
+        if upload and entry["status"] != "failed" and not lent:
             # right away, so that a later failure or a long build does not hold it back
             files = [f for f in files if "all" in upload or f.parent.name in upload]
             problems = [] if dry_run else verify_rules({f"{f.parent.name}/{f.name}": read_package(f) for f in files})
@@ -477,7 +507,7 @@ def build(
                 print("\n".join(f"error: {p['package']}: [{p['rule']}] {p['message']}" for p in problems), file=sys.stderr)
                 entry["status"], entry["problems"] = "failed", problems
                 stopped = not keep_going
-                broken.setdefault(build_for, set()).update(recipe_names, *(nx.descendants(graph, name) for name in recipe_names))
+                broken.setdefault(stops, set()).update(recipe_names, *(nx.descendants(graph, name) for name in recipe_names))
             else:
                 uploaded, _ = _upload_files(config, runner, files, attestation)
                 entry["uploaded"] = [f"{f.parent.name}/{f.name}" for f in uploaded]
