@@ -63,6 +63,26 @@ def test_build_missing(config, tmp_path):
     assert recipes("liba", platform="emscripten-wasm32")[0] == []
 
 
+def test_build_takes_a_noarch_recipe_of_the_other_platform(config, tmp_path):
+    config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", (tmp_path / "channel").as_uri()))
+    recipes = config.parent / "recipes/recipes_wasm"
+    (recipes / "pure").mkdir()
+    (recipes / "pure/recipe.yaml").write_text(
+        'package:\n  name: pure\n  version: "1.0"\nbuild:\n  noarch: generic\n  skip:\n  - host_platform == "emscripten-wasm64"\n'
+    )
+    (recipes / "user").mkdir()
+    (recipes / "user/recipe.yaml").write_text('package:\n  name: user\n  version: "1.0"\nrequirements:\n  host:\n  - pure\n')
+
+    def builds(*names, platform):
+        result = emforge.build(*names, platform=platform, upload=["all"], dry_run=True, config=config)
+        return [(Path(b["recipe"]).name, b["platform"], bool(b.get("uploaded"))) for b in result["builds"]]
+
+    # wasm64 builds `pure` as wasm32 does, because `user` needs it, and leaves the upload to wasm32
+    assert builds("user", "pure", platform="emscripten-wasm64") == [("pure", "emscripten-wasm32", False), ("user", "emscripten-wasm64", True)]
+    assert builds("pure", platform="emscripten-wasm64") == []
+    assert builds("user", "pure", platform="emscripten-wasm32") == [("pure", "emscripten-wasm32", True), ("user", "emscripten-wasm32", True)]
+
+
 def test_build_uploads_after_each_recipe(config, tmp_path):
     config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", (tmp_path / "channel").as_uri()))
 
