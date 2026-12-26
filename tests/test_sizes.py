@@ -88,6 +88,7 @@ def test_sizes(repo, tmp_path):
     assert packages["foo"] == {
         "platform": WASM, "name": "foo", "version": "1.1", "build": "py314h4444444_0", "flavor": "nothreads",
         "size": (output / "foo-1.1-py314h4444444_0.conda").stat().st_size, "extracted": 3000, "new": False,
+        "largest": [["bin/foo", 2999], ["bin/bar", 1]], "endings": {"": 3000},
         "old": {"version": "1.0", "build": "py314h1111111_1", "size": records[1]["size"], "extracted": 2000},
     }
     assert packages["brandnew"]["new"] and packages["brandnew"]["old"] is None
@@ -97,8 +98,10 @@ def test_sizes(repo, tmp_path):
     assert json.loads(run(repo, "--json", "--dry-run"))["packages"][1]["old"]["extracted"] is None
 
     markdown = run(repo, WASM, "--markdown")
-    assert "| 2.5 MB |  | new |" in markdown and "400.0 MB / not measured" in markdown and "/ +50.0 % |" in markdown
+    assert "| 2.5 MB | new package |  |" in markdown and "| 400.0 MB | not measured |" in markdown and "| +50.0 % |" in markdown
     assert markdown.splitlines()[-1].startswith("Total: 4 package(s)")
+    # the contents of one build per package name
+    assert markdown.count("<details>") == 4 and "- `bin/foo`: 3.0 KB" in markdown and "Per file ending: `no ending`: 3.0 KB" in markdown
     assert "foo 1.1 py314h4444444_0" in run(repo)
     assert run(repo, "noarch").strip() == "No packages were built."
 
@@ -143,10 +146,16 @@ def test_markdown_of_untrusted_json():
     assert len(lines) == 9  # platform, "", header, line, row, "", note, "", totals
     assert not set("\n@<#[\u202e") & set("".join(lines))
     row = lines[4]
-    assert row.count("|") == 6 and row.count("`") == 4 and lines[0].count("`") == lines[6].count("`") == 2
+    assert row.count("|") == 9 and row.count("`") == 4 and lines[0].count("`") == lines[6].count("`") == 2
     # (a link outside of code would be clickable)
     assert all("example.com" not in part for line in lines for part in line.split("`")[::2])
     with pytest.raises(TypeError):  # sizes are numbers
         table({"packages": [package | {"size": evil}], "existing": [], "notes": []}, markdown=True)
+    # the contents: only our own tags are HTML
+    package |= {"largest": [[evil, 1]], "endings": {evil: 1}}
+    details = table({"packages": [package], "existing": [], "notes": []}, markdown=True)[6:-1]
+    assert details[0].startswith("<details><summary>`") and details[-2] == "</details>" and len(details) == 8
+    assert not set("\n@<#[\u202e") & set("".join(details).replace("<details><summary>", "").replace("</summary>", "").replace("</details>", ""))
+    assert all("example.com" not in part for line in details for part in line.split("`")[::2])
     many = table({"packages": [package] * 1000, "existing": [], "notes": []}, markdown=True)
     assert len("\n".join(many)) < 1000 and many[-1].startswith("Total: 1000")

@@ -31,6 +31,7 @@ from .graph import dependents as graph_dependents
 from .lint import lint as lint_rules
 from .render import Output, render_all, render_command, render_recipe
 from .runner import Runner, open_url
+from .sizes import contents as package_contents
 from .sizes import extracted_size
 from .verify import ABI_PIN, read_package
 from .verify import verify as verify_rules
@@ -1097,7 +1098,8 @@ def sizes(*subdirs: str, max_download: int = 300, from_json: list[Path] = [], co
     `packages` has one entry per package file in the output folder (`subdirs`:
     only in these platform folders): `size` is that of the .conda file,
     `extracted` the sum of the files it installs (without the package's
-    metadata). `old` is the newest build of the same variant on the channel
+    metadata), `largest` its 10 largest files as (path, size) and `endings`
+    the summed size per file ending. `old` is the newest build of the same variant on the channel
     (same name, build string tag as in `prune_channel` and ABI flavor), also
     one with the same file name but another content; None if there is none
     (`new`) or the channel's index cannot be read (see `notes`). To
@@ -1140,7 +1142,7 @@ def sizes(*subdirs: str, max_download: int = 300, from_json: list[Path] = [], co
         package = read_package(file)
         old = _replaced(package, list(index.values())) if index else None
         entry = {"platform": subdir, **{key: package[key] for key in ("name", "version", "build")}, "flavor": _flavor(package)}
-        entry |= {"size": file.stat().st_size, "extracted": extracted_size(file), "new": index is not None and not old, "old": None}
+        entry |= {"size": file.stat().st_size, **package_contents(file), "new": index is not None and not old, "old": None}
         if old:
             entry["old"] = {key: old[key] for key in ("version", "build", "size")} | {"extracted": None}
             if old["size"] <= max_download * 1e6:
