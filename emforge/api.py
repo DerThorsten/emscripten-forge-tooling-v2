@@ -23,9 +23,8 @@ import networkx as nx
 from rattler import BuildString, MatchSpec, PackageRecord, Version
 
 from . import Error, github, port
+from . import bump as bump_rules
 from . import config as config_module
-from .bump import check as check_version
-from .bump import update as update_recipe
 from .graph import build_graph, build_order
 from .graph import dependents as graph_dependents
 from .lint import lint as lint_rules
@@ -167,79 +166,145 @@ def status(*names: str, platform: str | None = None, config=CONFIG) -> dict:
     return {"channel": config.channels[0], "packages": packages, "summary": summary}
 
 
-def bump(*names: str, pull_requests: bool = False, limit: int | None = None, config=CONFIG, dry_run: bool = False) -> list[dict]:
+def bump(*names: str, pull_requests: bool = False, limit: int | None = None, group_wave: int = 10, config=CONFIG, dry_run: bool = False) -> list[dict]:
     """Update recipes to the newest released version of their source.
 
     `names`: package names or folders with recipes (default: all recipes).
     One entry per recipe: its `status` (updated, up to date, skipped, unknown,
-    outdated: not updated because of `limit`), the `current` version, the
+    outdated: not updated because of `limit`, blocked: another member of its
+    update group cannot be updated, waiting: in a later wave of its group),
+    its `group` if it names one, the `current` version, the
     `latest` one and the `version` it was updated to, and the `reason` when it
     was skipped or the newest version is not known; `found_by: probing` if the
     source has no list of versions and the next ones were tried. `limit`: update at most so
     many recipes. Only the recipe files are changed; nothing is committed. See
     `emforge/bump.py` for what a recipe can say about its updates.
 
+    The recipes of an update group are updated in waves of at most
+    `group_wave` recipes, in build order; the next wave starts when the
+    packages of the one before are on the channel. If one member cannot be
+    updated, none is. Naming one means all of them, and a wave counts as one
+    for `limit`.
+
     `pull_requests`: instead of changing the working tree, open one pull
-    request per recipe (status `opened`, with its `branch` and `title`). A
-    recipe whose branch already has one, open, merged or closed, is skipped.
-    Stops at the first git or GitHub error (status `failed`).
+    request per recipe or wave (status `opened`, with its `branch` and
+    `title`). One whose branch already has one, open, merged or closed, is
+    skipped. Stops at the first git or GitHub error (status `failed`).
     """
+    if group_wave < 1:
+        raise Error("error: --group-wave must be at least 1")
     config, outputs, graph = _load(config, None)
     wanted = set(build_order(graph, _package_names(config, outputs, names) or None))
+    groups = {bump_rules.group_of(o) for o in outputs if o.name in wanted} - {None}
     recipes = {}
-    for output in outputs:
-        if output.name in wanted:
-            recipes.setdefault(output.recipe_dir, []).append(output)
+    for output in sorted(outputs, key=lambda o: o.recipe_dir):
+        if output.name in wanted or bump_rules.group_of(output) in groups:
+            recipes.setdefault(os.path.relpath(output.recipe_dir, config.root), []).append(output)
     runner = Runner(dry_run)
+    existing = {}
     if pull_requests:  # (first: it fails if this cannot work)
         base = github.default_branch(runner, config.root)
         existing = github.pull_requests(runner, config.root)
-    groups = [recipes[recipe_dir] for recipe_dir in sorted(recipes)]
     with ThreadPoolExecutor() as pool:
-        results = list(pool.map(lambda group: check_version(config, runner, group), groups))
-        outdated = [i for i, r in enumerate(results) if r["status"] == "outdated"]
+        entries = pool.map(lambda recipe: bump_rules.check(config, runner, recipes[recipe]) | {"recipe": recipe}, recipes)
+        together = {}  # what is updated together: the recipes of a group, or a single recipe
+        for entry in entries:
+            together.setdefault(entry.get("group", entry["recipe"]), []).append(entry)
+        units = list(together.values())
+        for i, unit in enumerate(units):
+            if "group" in unit[0] and any(e["status"] == "outdated" for e in unit):
+                if problem := bump_rules.group_problem(unit):
+                    units[i] = bump_rules.with_status(unit, "blocked", f"group {unit[0]['group']}: {problem}")
+                else:
+                    units[i] = _next_wave(config, graph, recipes, unit, group_wave, existing)
+        outdated = [i for i, unit in enumerate(units) if any(e["status"] == "outdated" for e in unit)]
         if not pull_requests:
             outdated = outdated[:limit]
-            updated = pool.map(lambda i: update_recipe(config, runner, groups[i], results[i]), outdated)
-            for i, result in zip(outdated, updated):
-                results[i] = result
-    for result in results:
-        result["recipe"] = os.path.relpath(result["recipe"], config.root)
+            updated = pool.map(lambda i: bump_rules.update(config, runner, recipes, units[i]), outdated)
+            for i, unit in zip(outdated, updated):
+                units[i] = unit
     if pull_requests:
         opened = 0
         for i in outdated:
-            results[i] = _bump_pull_request(config, runner, groups[i], results[i], base, existing, opened == limit)
-            opened += results[i]["status"] in ("opened", "would open")
-            if results[i]["status"] == "failed":
+            units[i] = _bump_pull_request(config, runner, recipes, units[i], base, existing, opened == limit)
+            statuses = {e["status"] for e in units[i]}
+            opened += bool(statuses & {"opened", "would open"})
+            if "failed" in statuses:
                 break
-    return results
+    results = {e["recipe"]: e for unit in units for e in unit}
+    return [results[recipe] for recipe in recipes]
 
 
-def _bump_pull_request(config, runner: Runner, outputs: list[Output], entry: dict, base: str, existing: dict, full: bool) -> dict:
-    """Open the pull request for one outdated recipe, unless there is one or the limit is reached (`full`)."""
-    name = min(entry["packages"], key=len)  # (of libtorch and pytorch: pytorch)
-    branch = f"bump/{name}-{entry['version']}"
-    title = f"{name} {entry['current']} -> {entry['version']}"
+def _open_wave(group: str, existing: dict) -> str | None:
+    """The open pull request of a group (its branch is bump/<group>[-<version>]-<hash>)."""
+    branch = re.compile(rf"bump/{re.escape(group)}(-\d[\d.-]*)?-[0-9a-f]{{8}}")
+    return next((number for name, number in existing.items() if number.endswith(", open") and branch.fullmatch(name)), None)
+
+
+def _next_wave(config, graph, recipes: dict, unit: list[dict], size: int, existing: dict) -> list[dict]:
+    """The entries of a group, with status `waiting` for the outdated recipes that are not in its next wave.
+
+    A wave is the first `size` outdated recipes in build order: what they need
+    of the group is in the same wave or was updated before. It starts when all
+    that was updated before is on the channel. Nothing is remembered: this
+    follows from the recipes and the channel.
+    """
+    group = f"group {unit[0]['group']}"
+    if number := _open_wave(unit[0]["group"], existing):
+        return bump_rules.with_status(unit, "waiting", f"{group}: waits for pull request {number}")
+    done = [o for e in unit if e["status"] == "up to date" for o in recipes[e["recipe"]]]
+    present = _present(config, [(o.platform, _file_name(o)) for o in done])
+    if missing := sorted({f"{o.name} {o.version}" for o, there in zip(done, present) if not there}):
+        return bump_rules.with_status(unit, "waiting", f"{group}: not on the channel yet: {', '.join(missing)}")
+    outdated = [e["recipe"] for e in unit if e["status"] == "outdated"]
+    recipe_of = {o.name: recipe for recipe in outdated for o in recipes[recipe]}
+    order = build_order(graph, recipe_of, group={name: name for name in graph} | recipe_of)
+    order += [recipe for recipe in outdated if recipe not in order]  # (two recipes may produce the same package name)
+    wave = {recipe: i // size + 1 for i, recipe in enumerate(order)}
+    reason = f"{group}: in wave {{}} of {max(wave.values())}; each starts when the one before is on the channel"
+    return [e | {"status": "waiting", "reason": reason.format(wave[e["recipe"]])} if wave.get(e["recipe"], 1) > 1 else e for e in unit]
+
+
+def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], base: str, existing: dict, full: bool) -> list[dict]:
+    """Open the pull request for one outdated recipe or group, unless there is one or the limit is reached (`full`)."""
+    outdated = [e for e in unit if e["status"] == "outdated"]
+    waiting = sum(e["status"] == "waiting" for e in unit)
+    names = {e["recipe"]: bump_rules.short_name(e) for e in outdated}
+    group = unit[0].get("group")
+    name = group or names[outdated[0]["recipe"]]
+    old, new = {e["current"] for e in outdated}, {e["version"] for e in outdated}
+    branch = f"bump/{name}" + (f"-{min(new)}" if len(new) == 1 else "")
+    if group:  # (each wave needs its own branch; see _open_wave)
+        members = " ".join(sorted(f"{names[e['recipe']]}-{e['version']}" for e in outdated))
+        branch += f"-{hashlib.sha256(members.encode()).hexdigest()[:8]}"
+    title = f"{name} {min(old)} -> {min(new)}" if len(old) == len(new) == 1 else f"{name}: {len(outdated)} version updates"
+    title += f" ({len(outdated)} of {len(unit)} recipes)" if waiting else ""
     if branch in existing:
-        return entry | {"status": "skipped", "reason": f"has a pull request already ({existing[branch]})"}
+        return bump_rules.with_status(unit, "skipped", f"has a pull request already ({existing[branch]})")
     if full:
-        return entry
-    result = update_recipe(config, runner, outputs, entry)
-    if result["status"] == "unknown":
-        return result
+        return unit
+    updated = bump_rules.update(config, runner, recipes, unit)
+    if any(e["status"] == "unknown" for e in updated):
+        return updated
+    probed = [names[e["recipe"]] for e in outdated if "found_by" in e]
     body = (
-        f"Updates `{entry['recipe']}` ({', '.join(entry['packages'])}) to the newest release: version, checksums, build number 0.\n\n"
-        "Not done: packages that depend on it are not rebuilt, pins in the variant file are not changed.\n\n"
-        + ("The version was found by probing (is there a file for the next version?); there may be a newer one.\n\n" if "found_by" in entry else "")
+        "Updates to the newest release (version, checksums, build number 0):\n\n"
+        + "".join(f"- `{e['recipe']}` ({', '.join(e['packages'])}) {e['current']} -> {e['version']}\n" for e in outdated)
+        + (f"\n{waiting} more recipes of the group {group} follow when these packages are on the channel; until then it has both versions.\n" if waiting else "")
+        + "\nNot done: packages that depend on it are not rebuilt, pins in the variant file are not changed.\n\n"
+        + (f"Found by probing (is there a file for the next version?), there may be a newer one: {', '.join(probed)}.\n\n" if probed else "")
         + "Close this pull request to decline this version; it is not proposed again."
     )
-    result |= {"status": "would open" if runner.dry_run else "opened", "branch": branch, "title": title}
+    opened = {"branch": branch, "title": title}
     try:
-        github.open_pull_request(runner, config.root, base, branch, outputs[0].recipe_dir / "recipe.yaml", title, body)
+        files = [recipes[e["recipe"]][0].recipe_dir / "recipe.yaml" for e in outdated]
+        github.open_pull_request(runner, config.root, base, branch, files, title, body)
     except Error as error:
-        return result | {"status": "failed", "reason": str(error)}
-    existing[branch] = "opened in this run"  # (two recipes may produce the same package name)
-    return result
+        opened |= {"status": "failed", "reason": str(error)}
+    else:
+        opened["status"] = "would open" if runner.dry_run else "opened"
+        existing[branch] = "opened in this run"  # (two recipes may produce the same package name)
+    return [e | opened if e["recipe"] in names else e for e in updated]
 
 
 def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None:

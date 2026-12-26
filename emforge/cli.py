@@ -191,7 +191,7 @@ def build(
 
 
 @app.command
-def bump(*names: str, pull_requests: bool = False, limit: int | None = None, common: Common = Common()):
+def bump(*names: str, pull_requests: bool = False, limit: int | None = None, group_wave: int = 10, common: Common = Common()):
     """Update recipes to the newest released version of their source.
 
     Looks the version up at PyPI, npm, CRAN or in the tags of the source's
@@ -203,20 +203,33 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, com
     `version-updates: {allow: minor, reason: ...}` with major (default),
     minor, patch, none, or a limit such as "<5". Prereleases are never taken.
 
+    Recipes with the same `version-updates: {group: <name>}` belong together:
+    if one cannot be updated, none is (`blocked`, with the reason), and those
+    that have the same version now must also get the same new one. A large
+    group is updated in waves, in build order: the next wave starts when the
+    packages of the one before are on the channel, the rest is `waiting`.
+    Until the last wave is published the channel has the group in both
+    versions.
+
     Parameters
     ----------
     names
         Only these: package names, or folders with recipes (default: all).
+        One recipe of a group stands for the whole group.
     pull_requests
         Open one pull request per recipe, from a branch
         bump/<package>-<version>, instead of changing the files here. Needs
         `gh` and the default branch checked out without changes. A version
         that has a pull request already, also a merged or closed one, is
-        skipped. Exits with code 1 if one cannot be opened.
+        skipped. Exits with code 1 if one cannot be opened. A group gets one
+        per wave (bump/<group>-<version>-<hash of the wave>), one at a time.
     limit
-        Update (or open pull requests for) at most this many recipes.
+        Update (or open pull requests for) at most this many recipes; a
+        wave of a group counts as one.
+    group_wave
+        At most this many recipes of a group in one wave.
     """
-    results = api.bump(*names, pull_requests=pull_requests, limit=limit, config=common.config, dry_run=common.dry_run)
+    results = api.bump(*names, pull_requests=pull_requests, limit=limit, group_wave=group_wave, config=common.config, dry_run=common.dry_run)
     lines = []
     for r in results:
         if r["status"] != "up to date":

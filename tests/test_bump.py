@@ -155,6 +155,99 @@ def test_a_source_that_is_not_there_changes_nothing(repo):
     assert "version: 1.2.3" in text
 
 
+def group(repo, up2="", version="1.2.3"):
+    """Put `up` in the group `g`, with a copy `up2` that has this version and these other settings."""
+    up = repo / "recipes/recipes_wasm/up/recipe.yaml"
+    text = up.read_text() + "    group: g\n"
+    up.write_text(text)
+    (repo / "recipes/recipes_wasm/up2").mkdir()
+    text = text.replace("name: up\n", "name: up2\n").replace("version: 1.2.3 ", f"version: {version} ")
+    (repo / "recipes/recipes_wasm/up2/recipe.yaml").write_text(text + up2)
+
+
+def bump_group(repo, **kwargs):
+    """(status, version in the file) of `up` and `up2`, and the entries; only `up` is named."""
+    results = emforge.bump("up", config=repo / "emforge.toml", **kwargs)
+    assert [(r["packages"], r["group"]) for r in results] == [(["up"], "g"), (["up2"], "g")]
+    texts = [(repo / r["recipe"] / "recipe.yaml").read_text() for r in results]
+    return [(r["status"], text.split("version: ")[1].split()[0]) for r, text in zip(results, texts)], results
+
+
+@pytest.fixture
+def channel(monkeypatch):
+    """The names of the packages that are on the channel, in every version."""
+    names = set()
+    monkeypatch.setattr(emforge.api, "_on_channel", lambda config, platform, name: name.split("-")[0] in names)
+    return names
+
+
+def test_a_small_group_is_updated_together(repo):
+    group(repo)
+    assert bump_group(repo, dry_run=True)[0] == [("would update", "1.2.3")] * 2
+    assert bump_group(repo, limit=1)[0] == [("updated", "2.0.0")] * 2  # a wave counts as one
+    assert bump_group(repo)[0] == [("up to date", "2.0.0")] * 2
+
+
+def test_waves(repo, channel):
+    group(repo)
+    recipe = repo / "recipes/recipes_wasm/up/recipe.yaml"
+    recipe.write_text(recipe.read_text() + "requirements:\n  host:\n  - up2\n")
+    found, results = bump_group(repo, group_wave=1)
+    assert found == [("waiting", "1.2.3"), ("updated", "2.0.0")]  # (`up` needs `up2`)
+    assert results[0]["version"] == "2.0.0" and "group g: in wave 2 of 2" in results[0]["reason"]
+
+    found, results = bump_group(repo, group_wave=1)
+    assert found == [("waiting", "1.2.3"), ("up to date", "2.0.0")]
+    assert results[0]["reason"] == "group g: not on the channel yet: up2 2.0.0"
+
+    channel.add("up2")
+    assert bump_group(repo, group_wave=1)[0] == [("updated", "2.0.0"), ("up to date", "2.0.0")]
+    with pytest.raises(emforge.Error, match="--group-wave"):
+        bump_group(repo, group_wave=0)
+
+
+@pytest.mark.parametrize(
+    "settings, status, reason",
+    [
+        ("    allow: none\n    reason: not now\n", "skipped", "group g: up2: not now"),
+        ("    allow: <1.2.4\n", "skipped", "group g: up2: the recipe only allows <1.2.4 updates"),
+        ("    allow: minor\n", "blocked", "group g: these have version 1.2.3 as others do, but cannot go to 2.0.0 with them: up2 (1.3.0)"),
+    ],
+)
+def test_a_member_blocks_its_group(repo, settings, status, reason):
+    group(repo, settings)
+    found, results = bump_group(repo)
+    assert found == [("blocked", "1.2.3"), (status, "1.2.3")]
+    assert results[0]["reason"] == reason
+
+
+def test_a_failed_download_blocks_the_group(repo):
+    group(repo)
+    recipe = repo / "recipes/recipes_wasm/up2/recipe.yaml"
+    recipe.write_text(recipe.read_text().replace("/up-$", "/up2-$"))
+    found, results = bump_group(repo)
+    assert found == [("blocked", "1.2.3"), ("unknown", "1.2.3")]
+    assert results[0]["reason"].startswith("group g: up2: cannot download")
+
+
+def test_a_group_with_different_versions(repo):
+    group(repo, "    allow: minor\n", version="1.2.4")
+    assert bump_group(repo)[0] == [("updated", "2.0.0"), ("updated", "1.3.0")]
+
+
+def test_a_member_that_is_up_to_date_does_not_block(repo, channel):
+    group(repo, version="2.0.0")
+    channel.add("up2")
+    assert bump_group(repo)[0] == [("updated", "2.0.0"), ("up to date", "2.0.0")]
+
+
+def test_a_group_that_opts_out(repo):
+    group(repo, "    allow: none\n")
+    recipe = repo / "recipes/recipes_wasm/up/recipe.yaml"
+    recipe.write_text(recipe.read_text() + "    allow: none\n")
+    assert bump_group(repo)[0] == [("skipped", "1.2.3")] * 2
+
+
 @pytest.fixture
 def web(monkeypatch):
     """The files on the web: url -> content; everything else is not there."""

@@ -110,6 +110,25 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
   cannot update a recipe whose version is computed or whose url needs more
   than the version (sqlite, python). `--limit N`: at most N recipes, the
   others are reported as `outdated`.
+- `extra: version-updates: group: <name>`: recipes that belong together
+  (passagemath). Naming one in `bump` means all of them. If a member is
+  neither outdated nor up to date (also with `allow: none`), the outdated ones
+  are `blocked`; the reason names that member. Each member goes to its own
+  newest version, but members that have the same version now must also get the
+  same new one, else the group is blocked and the reason lists those that lag.
+  A group whose members all have `allow: none` is never proposed; the group
+  then only says what belongs together.
+  A group is updated in waves (one pull request with 40 recipes does not build
+  within the 6 hours of a CI job): the first `--group-wave N` (10) outdated
+  recipes in build order, the others are `waiting`. What a wave needs of the
+  group, for its tests too, is so in the same wave or in one before. The next
+  wave starts when every package of the members that are up to date is on the
+  channel (asked per file, as `status` does) and no pull request of the group
+  is open; nothing else is remembered. If a new source of a wave cannot be
+  downloaded, the wave is `blocked`. A wave counts as one for `--limit`.
+  While a group is being updated, the channel has its members in both
+  versions: packages that pin each other exactly cannot all be installed
+  together in the new version until the last wave is published.
 - `bump --pull-requests` leaves the working tree alone and opens one pull
   request per outdated recipe instead: branch `bump/<name>-<version>` from
   the default branch (which must be checked out, without changes), one
@@ -117,11 +136,13 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
   the recipe. Nothing is remembered: GitHub is asked for all pull requests,
   and a version whose branch has one, open, merged or closed (declined), is
   skipped with that reason; it does not count for `--limit`. The first git
-  or GitHub error stops the run (status `failed`, exit code 1). Not done:
-  rebuilding dependents, the pins in the variant file, several recipes in
-  one pull request (recipes that must be updated together, like the llvm
-  ones, get one each), closing the pull request of a version when a newer
-  one is proposed.
+  or GitHub error stops the run (status `failed`, exit code 1). A wave of a
+  group gets one pull request with one commit: branch
+  `bump/<group>-<version>-<hash of its members>` (without the version if they
+  have several), `<group> <old> -> <new> (10 of 37 recipes)`. Closing it
+  declines the wave, so the group stops there until a newer version.
+  Not done: rebuilding dependents, the pins in the variant file, closing the
+  pull request of a version when a newer one is proposed.
 
 - `[port] prefixed = "<folder>"` in emforge.toml: a folder in the recipes
   repo with our fixed versions of old recipes that do not work unchanged,
@@ -255,7 +276,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
   later merges old-repo changes into them (3-way per file, local changes are
   kept), and takes recipes out again (`port try`). State is `ported.json` in the recipes repo. It only changes files in
   the working tree; it does not commit or open pull requests.
-- `emforge/bump.py`: version updates of one recipe (what `bump` does).
+- `emforge/bump.py`: version updates of one recipe or update group (what `bump` does).
 - `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/verify.py`: rules checked on built packages.
 - `emforge/prefix.py`: deletes a package file from the prefix.dev channel, with
