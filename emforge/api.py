@@ -174,10 +174,14 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
     `names`: package names or folders with recipes (default: all recipes).
     One entry per recipe: its `status` (updated, up to date, skipped, unknown,
     outdated: not updated because of `limit`, blocked: another member of its
-    update group cannot be updated, waiting: in a later wave of its group),
+    update group cannot be updated, waiting: in a later wave of its group, or
+    an R package whose newer version conda-forge does not have natively yet),
     its `group` if it names one, the `current` version, the
     `latest` one and the `version` it was updated to, and the `reason` when it
-    was skipped or the newest version is not known; `found_by: probing` if the
+    was skipped, the newest version is not known or not the one taken;
+    `patches_failed`: the patches of the recipe that do not apply to the new
+    source (it is updated all the same), `patches_unchecked`: why they could
+    not be tried; `found_by: probing` if the
     source has no list of versions and the next ones were tried. `limit`: update at most so
     many recipes. Only the recipe files are changed; nothing is committed. See
     `emforge/bump.py` for what a recipe can say about its updates.
@@ -303,9 +307,12 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     if any(e["status"] == "unknown" for e in updated):
         return updated
     probed = [names[e["recipe"]] for e in outdated if "found_by" in e]
+    problems = [f"- `{e['recipe']}/{patch}` does not apply\n" for e in updated for patch in e.get("patches_failed", [])]
+    problems += [f"- the patches of `{e['recipe']}` could not be tried: `{' '.join(e['patches_unchecked'].split())}`\n" for e in updated if "patches_unchecked" in e]
     body = (
-        "Updates to the newest release (version, checksums, build number 0):\n\n"
-        + "".join(f"- `{e['recipe']}` ({', '.join(e['packages'])}) {e['current']} -> {e['version']}\n" for e in outdated)
+        (f"**Patches to fix before this can build** (tried on the new source):\n\n{''.join(problems)}\n" if problems else "")
+        + "Updates to the newest release (version, checksums, build number 0):\n\n"
+        + "".join(f"- `{e['recipe']}` ({', '.join(e['packages'])}) {e['current']} -> {e['version']}" + (f" ({e['reason']})" if "reason" in e else "") + "\n" for e in outdated)
         + (f"\n{waiting} more recipes of the group {group} follow when these packages are on the channel; until then it has both versions.\n" if waiting else "")
         + "\nNot done: packages that depend on it are not rebuilt, pins in the variant file are not changed.\n\n"
         + (f"Found by probing (is there a file for the next version?), there may be a newer one: {', '.join(probed)}.\n\n" if probed else "")

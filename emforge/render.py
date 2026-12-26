@@ -29,7 +29,8 @@ class Output:
     requirements: dict[str, list[str]]  # kind -> package names
     variant: dict[str, str] = field(default_factory=dict)  # the variant values it is built with, e.g. python -> 3.14.* *_cp314
 
-    sources: list[dict] = field(default_factory=list)  # the downloaded sources: url, sha256
+    sources: list[dict] = field(default_factory=list)  # the downloaded sources: url, urls (with all mirrors), sha256
+    all_sources: list[dict] = field(default_factory=list)  # every source, as in the rendered recipe (patches, git, path)
     extra: dict = field(default_factory=dict)  # the recipe's `extra` section
     tests: int = 0  # how many tests the package has (generic-testing counts)
 
@@ -62,15 +63,20 @@ def _requirements(recipe: dict) -> dict[str, list[str]]:
     return {kind: sorted(set(names)) for kind, names in reqs.items()}
 
 
-def _sources(recipe: dict) -> list[dict]:
-    """The sources with a url (of several mirrors: the first) and a checksum, of the recipe and of its staging outputs."""
+def _all_sources(recipe: dict) -> list[dict]:
+    """The sources of the recipe and of its staging outputs."""
     sections = [recipe] + recipe.get("staging_caches", [])
-    sources = [source for section in sections for source in section.get("source") or []]
-    return [
-        {"url": s["url"] if isinstance(s["url"], str) else s["url"][0], "sha256": s["sha256"]}
-        for s in sources
-        if s.get("url") and s.get("sha256")
-    ]
+    return [source for section in sections for source in section.get("source") or []]
+
+
+def _sources(recipe: dict) -> list[dict]:
+    """The sources with a url (of several mirrors: the first) and a checksum."""
+    found = []
+    for source in _all_sources(recipe):
+        if source.get("url") and source.get("sha256"):
+            urls = [source["url"]] if isinstance(source["url"], str) else source["url"]
+            found.append({"url": urls[0], "urls": urls, "sha256": source["sha256"]})
+    return found
 
 
 def find_recipes(config: Config) -> list[tuple[Path, str | None]]:
@@ -111,6 +117,7 @@ def render_recipe(config: Config, recipe_dir: Path, platform: str | None) -> lis
             requirements=_requirements(o["recipe"]),
             variant={key: str(value) for key, value in o["build_configuration"]["variant"].items()},
             sources=_sources(o["recipe"]),
+            all_sources=_all_sources(o["recipe"]),
             extra=o["recipe"].get("extra") or {},
             tests=len(o["recipe"].get("tests") or []),
         )

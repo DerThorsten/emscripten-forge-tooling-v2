@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 import pytest
-from test_bump import channel, repo  # noqa: F401  (fixtures: `repo` is a recipes repo with the outdated recipe `up`)
+from test_bump import channel, patched, repo  # noqa: F401  (fixtures: `repo` is a recipes repo with the outdated recipe `up`)
 
 import emforge
 from emforge import Error, cli
@@ -89,6 +89,16 @@ def test_one_pull_request_per_recipe(github):
         ["--base", "main", "--head", f"bump/{name}-2.0.0", "--title", f"{name} 1.2.3 -> 2.0.0"] for name in ("up", "up2")
     ]
     github.assert_back_on_main()
+
+
+def test_the_pull_request_names_patches_that_do_not_apply(github):
+    patched(github.root)
+    github.git("add", ".")
+    github.git("commit", "-q", "-m", "patches")
+    assert github.bump("up")["up"]["status"] == "opened"
+    body = github.created()[0][-1]
+    assert body.startswith("**Patches to fix")
+    assert "- `recipes/recipes_wasm/up/patches/changed.patch` does not apply\n" in body and "kept.patch" not in body
 
 
 @pytest.mark.parametrize("state", ["OPEN", "MERGED", "CLOSED"])
