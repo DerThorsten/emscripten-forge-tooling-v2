@@ -13,6 +13,7 @@ from typing import Annotated
 from cyclopts import App, Parameter
 
 from . import Error, api
+from .sizes import table
 
 app = App(name="emforge", help="Tooling for emscripten-forge. Run it inside a recipes repo.")
 
@@ -527,6 +528,39 @@ def prune_channel(*subdirs: str, name: list[str] | None = None, common: Common =
     lines += [f"  kept {p} (newest build not in all variants)" for p in result["partial"]]
     lines += [f"  kept {r['package']} (required by {r['by']})" for r in result["required"]]
     _emit(common, result, lines)
+
+
+@app.command
+def sizes(
+    *subdirs: str,
+    markdown: bool = False,
+    max_download: int = 300,
+    from_json: Annotated[list[Path], Parameter(consume_multiple=True)] = [],
+    common: Common = Common(),
+):
+    """Show the sizes of the built packages, next to the builds on the channel they replace.
+
+    For each package file in the output folder: the size of the .conda file
+    and the extracted size (the files it installs, without the package's
+    metadata), and both of the newest build of the same variant on the
+    channel. If the channel cannot be read the sizes are shown without
+    comparison. Run it after `build`.
+
+    Parameters
+    ----------
+    subdirs
+        Only these platform folders, e.g. emscripten-wasm32; default is all.
+    markdown
+        Print Markdown tables, e.g. for a comment on a pull request.
+    max_download
+        The old build is downloaded to measure its extracted size, unless its
+        .conda file is larger than this many MB.
+    from_json
+        Look at no packages; merge these files, results of
+        `emforge sizes --json` (one per machine), into one result.
+    """
+    result = api.sizes(*subdirs, max_download=max_download, from_json=from_json, config=common.config, dry_run=common.dry_run)
+    _emit(common, result, table(result, markdown))
 
 
 @app.command
