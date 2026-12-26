@@ -80,6 +80,7 @@ def test_sizes(repo, tmp_path):
     make(output, "brandnew", "1.0", "h1111111_0", 2_500_000)
     make(output, "large", "1.0", "h1111111_1", 1000)
     shutil.copy(channel / "copied-1.0-h1111111_0.conda", output)
+    make(repo / "output" / "noarch", "mytool", "1.0", "h1111111_0", 1000)  # from recipes_native: not reported
 
     result = json.loads(run(repo, "--json"))
     assert result["existing"] == [f"{WASM}/copied-1.0-h1111111_0.conda"] and result["notes"] == []
@@ -101,7 +102,7 @@ def test_sizes(repo, tmp_path):
     assert "| 2.5 MB | new package |  |" in markdown and "| 400.0 MB | not measured |" in markdown and "| +50.0 % |" in markdown
     assert markdown.splitlines()[-1].startswith("Total: 4 package(s)")
     # the contents of one build per package name
-    assert markdown.count("<details>") == 4 and "- `bin/foo`: 3.0 KB" in markdown and "Per file ending: `no ending`: 3.0 KB" in markdown
+    assert markdown.count("<details>") == 4 and "- `bin/foo`: 3.0 KB" in markdown and "\n- `no ending`: 3.0 KB\n" in markdown
     assert "foo 1.1 py314h4444444_0" in run(repo)
     assert run(repo, "noarch").strip() == "No packages were built."
 
@@ -154,7 +155,7 @@ def test_markdown_of_untrusted_json():
     # the contents: only our own tags are HTML
     package |= {"largest": [[evil, 1]], "endings": {evil: 1}}
     details = table({"packages": [package], "existing": [], "notes": []}, markdown=True)[6:-1]
-    assert details[0].startswith("<details><summary>`") and details[-2] == "</details>" and len(details) == 8
+    assert details[0].startswith("<details><summary>`") and details[-2] == "</details>" and len(details) == 10
     assert not set("\n@<#[\u202e") & set("".join(details).replace("<details><summary>", "").replace("</summary>", "").replace("</details>", ""))
     assert all("example.com" not in part for line in details for part in line.split("`")[::2])
     many = table({"packages": [package] * 1000, "existing": [], "notes": []}, markdown=True)

@@ -1096,7 +1096,8 @@ def sizes(*subdirs: str, max_download: int = 300, from_json: list[Path] = [], co
     """The sizes of the built packages, and of the builds on our channel they replace.
 
     `packages` has one entry per package file in the output folder (`subdirs`:
-    only in these platform folders): `size` is that of the .conda file,
+    only in these platform folders), without the packages of native recipes
+    (compilers, testers; also the noarch ones): `size` is that of the .conda file,
     `extracted` the sum of the files it installs (without the package's
     metadata), `largest` its 10 largest files as (path, size) and `endings`
     the summed size per file ending. `old` is the newest build of the same variant on the channel
@@ -1125,8 +1126,11 @@ def sizes(*subdirs: str, max_download: int = 300, from_json: list[Path] = [], co
     config = config_module.load(Path(config))
     runner = Runner(dry_run)
     indexes = {}
+    native = {output.name for output in render_all(config, "native")[0]}
     for file in _local_packages(config, subdirs):
         subdir = file.parent.name
+        if _split(file.name)[0] in native:
+            continue
         if subdir not in indexes:
             try:
                 indexes[subdir] = _index_files(_channel_index(config, subdir))

@@ -90,9 +90,11 @@ def _contents(packages: list[dict], markdown: bool) -> list[str]:
         endings = [f"{text(ending or 'no ending')}: {_human(size)}" for ending, size in list(package["endings"].items())[:LARGEST]]
         if markdown:
             lines += [f"<details><summary>{title}: largest files, size per file ending</summary>", ""]
-            lines += [f"- {line}" for line in files] + ["", "Per file ending: " + ", ".join(endings), "", "</details>", ""]
+            lines += [f"- {line}" for line in files] + ["", "Per file ending:", ""]
+            lines += [f"- {line}" for line in endings] + ["", "</details>", ""]
         else:
-            lines += [f"{title}: largest files", *(f"  {line}" for line in files), "  per file ending: " + ", ".join(endings)]
+            lines += [f"{title}: largest files", *(f"  {line}" for line in files)]
+            lines += ["  per file ending", *(f"    {line}" for line in endings)]
     return lines
 
 
