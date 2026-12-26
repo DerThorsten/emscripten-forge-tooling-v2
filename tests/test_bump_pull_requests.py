@@ -1,11 +1,12 @@
 """`bump --pull-requests` with real git: a bare repository stands in for GitHub, a small script for `gh`."""
 
 import json
+import re
 import subprocess
 import sys
 
 import pytest
-from test_bump import repo  # noqa: F401  (the fixture: a recipes repo with the outdated recipe `up`)
+from test_bump import channel, repo  # noqa: F401  (fixtures: `repo` is a recipes repo with the outdated recipe `up`)
 
 import emforge
 from emforge import Error, cli
@@ -115,21 +116,46 @@ def group(github, up2=""):
     github.git("commit", "-q", "-a", "-m", "a group")
 
 
-def test_one_pull_request_per_group(github):
+def existing(github, branch, state):
+    pull_request = {"number": 7, "state": state, "headRefName": branch, "isCrossRepository": False}
+    (github.gh / "existing.json").write_text(json.dumps([pull_request]))
+
+
+def test_one_pull_request_for_a_small_group(github):
     group(github)
     results = github.bump("up", limit=1)
-    assert [(r["status"], r["branch"], r["title"]) for r in results.values()] == [("opened", "bump/g-2.0.0", "g: 1.2.3 -> 2.0.0")] * 2
-    assert github.git("log", "--format=%s", "main..bump/g-2.0.0") == "g: 1.2.3 -> 2.0.0"  # one commit
+    assert [(r["status"], r["title"]) for r in results.values()] == [("opened", "g 1.2.3 -> 2.0.0")] * 2
+    (branch,) = {r["branch"] for r in results.values()}
+    assert re.fullmatch("bump/g-2.0.0-[0-9a-f]{8}", branch)
+    assert github.git("log", "--format=%s", f"main..{branch}") == "g 1.2.3 -> 2.0.0"  # one commit
     files = [f"recipes/recipes_wasm/{name}/recipe.yaml" for name in ("up", "up2")]
-    assert github.git("diff", "--name-only", "main", "bump/g-2.0.0").split() == files
+    assert github.git("diff", "--name-only", "main", branch).split() == files
     (created,) = github.created()
     for name in ("up", "up2"):
         assert f"- `recipes/recipes_wasm/{name}` ({name}) 1.2.3 -> 2.0.0\n" in created[-1]
     github.assert_back_on_main()
 
-    pull_request = {"number": 7, "state": "CLOSED", "headRefName": "bump/g-2.0.0", "isCrossRepository": False}
-    (github.gh / "existing.json").write_text(json.dumps([pull_request]))
+    existing(github, branch, "CLOSED")
     assert [r["status"] for r in github.bump("up").values()] == ["skipped", "skipped"]
+
+
+def test_one_wave_at_a_time(github, channel):  # noqa: F811
+    group(github)
+    first = github.bump("up", group_wave=1)
+    assert [r["status"] for r in first.values()] == ["opened", "waiting"]
+    assert first["up"]["title"] == "g 1.2.3 -> 2.0.0 (1 of 2 recipes)"
+    assert "1 more recipes of the group g follow" in github.created()[0][-1]
+
+    existing(github, first["up"]["branch"], "OPEN")
+    results = github.bump("up", group_wave=1)
+    assert {(r["status"], r["reason"]) for r in results.values()} == {("waiting", "group g: waits for pull request #7, open")}
+
+    existing(github, first["up"]["branch"], "MERGED")
+    github.git("merge", "-q", first["up"]["branch"])
+    assert github.bump("up", group_wave=1)["up2"]["reason"] == "group g: not on the channel yet: up 2.0.0"
+    channel.add("up")
+    second = github.bump("up", group_wave=1)["up2"]
+    assert second["status"] == "opened" and second["branch"] != first["up"]["branch"]
 
 
 def test_a_group_with_different_versions(github):

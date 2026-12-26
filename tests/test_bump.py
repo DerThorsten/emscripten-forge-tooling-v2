@@ -173,11 +173,37 @@ def bump_group(repo, **kwargs):
     return [(r["status"], text.split("version: ")[1].split()[0]) for r, text in zip(results, texts)], results
 
 
-def test_a_group_is_updated_together(repo):
+@pytest.fixture
+def channel(monkeypatch):
+    """The names of the packages that are on the channel, in every version."""
+    names = set()
+    monkeypatch.setattr(emforge.api, "_on_channel", lambda config, platform, name: name.split("-")[0] in names)
+    return names
+
+
+def test_a_small_group_is_updated_together(repo):
     group(repo)
     assert bump_group(repo, dry_run=True)[0] == [("would update", "1.2.3")] * 2
-    assert bump_group(repo, limit=1)[0] == [("updated", "2.0.0")] * 2  # a group counts as one
+    assert bump_group(repo, limit=1)[0] == [("updated", "2.0.0")] * 2  # a wave counts as one
     assert bump_group(repo)[0] == [("up to date", "2.0.0")] * 2
+
+
+def test_waves(repo, channel):
+    group(repo)
+    recipe = repo / "recipes/recipes_wasm/up/recipe.yaml"
+    recipe.write_text(recipe.read_text() + "requirements:\n  host:\n  - up2\n")
+    found, results = bump_group(repo, group_wave=1)
+    assert found == [("waiting", "1.2.3"), ("updated", "2.0.0")]  # (`up` needs `up2`)
+    assert results[0]["version"] == "2.0.0" and "group g: in wave 2 of 2" in results[0]["reason"]
+
+    found, results = bump_group(repo, group_wave=1)
+    assert found == [("waiting", "1.2.3"), ("up to date", "2.0.0")]
+    assert results[0]["reason"] == "group g: not on the channel yet: up2 2.0.0"
+
+    channel.add("up2")
+    assert bump_group(repo, group_wave=1)[0] == [("updated", "2.0.0"), ("up to date", "2.0.0")]
+    with pytest.raises(emforge.Error, match="--group-wave"):
+        bump_group(repo, group_wave=0)
 
 
 @pytest.mark.parametrize(
@@ -185,7 +211,7 @@ def test_a_group_is_updated_together(repo):
     [
         ("    allow: none\n    reason: not now\n", "skipped", "group g: up2: not now"),
         ("    allow: <1.2.4\n", "skipped", "group g: up2: the recipe only allows <1.2.4 updates"),
-        ("    allow: minor\n", "blocked", "group g: all have version 1.2.3 now, but these cannot go to 2.0.0: up2 (1.3.0)"),
+        ("    allow: minor\n", "blocked", "group g: these have version 1.2.3 as others do, but cannot go to 2.0.0 with them: up2 (1.3.0)"),
     ],
 )
 def test_a_member_blocks_its_group(repo, settings, status, reason):
@@ -209,8 +235,9 @@ def test_a_group_with_different_versions(repo):
     assert bump_group(repo)[0] == [("updated", "2.0.0"), ("updated", "1.3.0")]
 
 
-def test_a_member_that_is_up_to_date_does_not_block(repo):
+def test_a_member_that_is_up_to_date_does_not_block(repo, channel):
     group(repo, version="2.0.0")
+    channel.add("up2")
     assert bump_group(repo)[0] == [("updated", "2.0.0"), ("up to date", "2.0.0")]
 
 

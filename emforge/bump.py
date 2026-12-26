@@ -14,7 +14,8 @@ section:
         group: passagemath  # recipes with the same group are updated together
 
 `skip-auto-updates: true` (the old way to opt out) is the same as `allow: none`.
-A group is updated all or nothing, see `group_problem`.
+A group is updated if all its members can be (`group_problem`), in waves if it
+is large (`_next_wave` in `api.py`).
 Prereleases are never taken. The recipe is edited as text, so comments and
 layout stay: the version, the checksum of each source whose url changed, and
 the build number (back to 0). If the file has a new name at PyPI (foo-bar-1.0
@@ -209,17 +210,17 @@ def group_problem(entries: list[dict]) -> str | None:
     """Why the recipes of a group (what `check` says of each) cannot be updated together; None if they can.
 
     Every member must have a newer version or be up to date. Each goes to its
-    own newest version, but members that all have the same version now must
-    also have the same one afterwards.
+    own newest version, but members that have the same version now must also
+    get the same new one.
     """
     for entry in entries:
         if entry["status"] not in ("outdated", "up to date"):
             return f"{short_name(entry)}: {entry['reason']}"
-    newest = {short_name(e): e.get("version", e["current"]) for e in entries}
-    if len({e["current"] for e in entries}) == 1 and len(set(newest.values())) > 1:
+    for current in {e["current"] for e in entries}:
+        newest = {short_name(e): e.get("version", current) for e in entries if e["current"] == current}
         top = max(newest.values(), key=_key)
-        behind = ", ".join(f"{name} ({version})" for name, version in newest.items() if version != top)
-        return f"all have version {entries[0]['current']} now, but these cannot go to {top}: {behind}"
+        if behind := [f"{name} ({version})" for name, version in newest.items() if version != top]:
+            return f"these have version {current} as others do, but cannot go to {top} with them: {', '.join(behind)}"
     return None
 
 
@@ -326,8 +327,8 @@ def update(config: Config, runner: Runner, recipes: dict[str, list[Output]], uni
     """Update the outdated recipes of a `unit` (the entries of a group, or of one recipe): all or none.
 
     `recipes`: the outputs of each recipe. Returns the entries with their new
-    status: `unknown` for a recipe that cannot be updated, the others of its
-    group are then `blocked`.
+    status: `unknown` for a recipe that cannot be updated, the other outdated
+    ones are then `blocked`.
     """
     outdated = [e for e in unit if e["status"] == "outdated"]
 
@@ -339,10 +340,11 @@ def update(config: Config, runner: Runner, recipes: dict[str, list[Output]], uni
 
     with ThreadPoolExecutor() as pool:
         texts = {e["recipe"]: text for e, text in zip(outdated, pool.map(text_of, outdated))}
-    errors = {recipe: str(text) for recipe, text in texts.items() if isinstance(text, CannotUpdate)}
-    if errors:
-        unit = [e | {"status": "unknown", "reason": errors[e["recipe"]]} if e["recipe"] in errors else e for e in unit]
-        return with_status(unit, "blocked", f"group {unit[0].get('group')}: {group_problem(unit)}")
+    failed = [e for e in outdated if isinstance(texts[e["recipe"]], CannotUpdate)]
+    if failed:
+        problem = f"group {unit[0].get('group')}: {short_name(failed[0])}: {texts[failed[0]['recipe']]}"
+        unit = [e | {"status": "unknown", "reason": str(texts[e["recipe"]])} if e in failed else e for e in unit]
+        return with_status(unit, "blocked", problem)
     if not runner.dry_run:
         for recipe, text in texts.items():
             (recipes[recipe][0].recipe_dir / "recipe.yaml").write_text(text)
