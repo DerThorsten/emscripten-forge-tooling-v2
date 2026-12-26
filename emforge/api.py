@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from http.client import HTTPException
 from pathlib import Path
+from zipfile import BadZipFile
 
 import networkx as nx
 from rattler import BuildString, MatchSpec, PackageRecord, Version
@@ -30,7 +31,8 @@ from .graph import dependents as graph_dependents
 from .lint import lint as lint_rules
 from .render import Output, render_all, render_command, render_recipe
 from .runner import Runner, open_url
-from .verify import read_package
+from .sizes import extracted_size
+from .verify import ABI_PIN, read_package
 from .verify import verify as verify_rules
 
 CONFIG = "emforge.toml"
@@ -1021,6 +1023,103 @@ def copy_packages(
     }
 
 
+def _tag(record: dict) -> tuple[str, str]:
+    """The build string without its hash and build number, and the hash ("" if it has none)."""
+    build = record["build"].split("_")  # the build number is one token of it, mostly the last
+    if str(record["build_number"]) in build:
+        build.pop(len(build) - 1 - build[::-1].index(str(record["build_number"])))
+    build = "_".join(build)
+    variant = re.search(r"h_?[0-9a-f]{7}(?![0-9a-f])", build)
+    tag = re.sub(r"_+", "_", build.replace(variant[0], "") if variant else build).strip("_")
+    return tag, variant[0] if variant else ""
+
+
+def _flavor(record: dict) -> str | None:
+    """The ABI flavor (nothreads, pthreads) a package is pinned to; its build string only has it in the hash."""
+    return next((pin[2] for d in record.get("depends", []) if (pin := ABI_PIN.fullmatch(d))), None)
+
+
+def _replaced(package: dict, records: list[dict]) -> dict | None:
+    """The record of the build that `package` replaces: same name, tag and ABI flavor, the newest of them.
+
+    One that is not newer than `package` goes first (the channel may have
+    python 3.15 when 3.14 is rebuilt), and of equal ones the same hash.
+    """
+    version, (tag, variant) = Version(package["version"]), _tag(package)
+    same = [r for r in records if r["name"] == package["name"] and _tag(r)[0] == tag and _flavor(r) == _flavor(package)]
+    return max(
+        same,
+        key=lambda r: (Version(r["version"]) <= version, Version(r["version"]), r["build_number"], _tag(r)[1] == variant),
+        default=None,
+    )
+
+
+def sizes(*subdirs: str, max_download: int = 300, from_json: list[Path] = [], config=CONFIG, dry_run: bool = False) -> dict:
+    """The sizes of the built packages, and of the builds on our channel they replace.
+
+    `packages` has one entry per package file in the output folder (`subdirs`:
+    only in these platform folders): `size` is that of the .conda file,
+    `extracted` the sum of the files it installs (without the package's
+    metadata). `old` is the newest build of the same variant on the channel
+    (same name, build string tag as in `prune_channel` and ABI flavor), also
+    one with the same file name but another content; None if there is none
+    (`new`) or the channel's index cannot be read (see `notes`). To
+    measure its `extracted` size it is downloaded, unless it is larger than
+    `max_download` MB (then None). Files that are the channel's own (`build`
+    copies some into the output folder) are only listed in `existing`.
+
+    `from_json`: read nothing else, merge these results of this function
+    (files); a package that is in several is taken once.
+    """
+    result = {"packages": [], "existing": [], "notes": []}
+    if from_json:
+        for file in from_json:
+            content = json.loads(Path(file).read_text())
+            for key in result:
+                result[key] += content[key]
+        packages = {(p["platform"], p["name"], p["build"], p["version"]): p for p in reversed(result["packages"])}
+        return {
+            "packages": [packages[key] for key in sorted(packages)],
+            "existing": sorted(set(result["existing"])),
+            "notes": list(dict.fromkeys(result["notes"])),
+        }
+    config = config_module.load(Path(config))
+    runner = Runner(dry_run)
+    indexes = {}
+    for file in _local_packages(config, subdirs):
+        subdir = file.parent.name
+        if subdir not in indexes:
+            try:
+                indexes[subdir] = _index_files(_channel_index(config, subdir))
+            except (Error, HTTPException) as error:
+                indexes[subdir] = None
+                result["notes"].append(f"{subdir}: not compared with the channel, its index cannot be read ({error})")
+        index = indexes[subdir]
+        if index and file.name in index:
+            with open(file, "rb") as content:
+                if hashlib.file_digest(content, "sha256").hexdigest() == index[file.name].get("sha256"):
+                    result["existing"].append(f"{subdir}/{file.name}")
+                    continue
+        package = read_package(file)
+        old = _replaced(package, list(index.values())) if index else None
+        entry = {"platform": subdir, **{key: package[key] for key in ("name", "version", "build")}, "flavor": _flavor(package)}
+        entry |= {"size": file.stat().st_size, "extracted": extracted_size(file), "new": index is not None and not old, "old": None}
+        if old:
+            entry["old"] = {key: old[key] for key in ("version", "build", "size")} | {"extracted": None}
+            if old["size"] <= max_download * 1e6:
+                name = f"{old['name']}-{old['version']}-{old['build']}.conda"
+                with tempfile.TemporaryDirectory() as folder:
+                    try:
+                        runner.download(f"{config.channels[0]}/{subdir}/{name}", Path(folder) / name)
+                        if not dry_run:
+                            entry["old"]["extracted"] = extracted_size(Path(folder) / name)
+                    except (OSError, HTTPException, BadZipFile) as error:
+                        result["notes"].append(f"{subdir}/{name}: not measured, cannot be downloaded ({error})")
+        result["packages"].append(entry)
+    result["packages"].sort(key=lambda p: (p["platform"], p["name"], p["build"]))
+    return result
+
+
 def prune_channel(*subdirs: str, names: list[str] | None = None, config=CONFIG, dry_run: bool = False) -> dict:
     """Delete the builds on our channel that a newer build of them replaces. This cannot be undone.
 
@@ -1041,15 +1140,10 @@ def prune_channel(*subdirs: str, names: list[str] | None = None, config=CONFIG, 
     records = []  # every folder: a pin may cross folders
     for subdir in _all_subdirs(config):
         for file_name, r in _index_files(_channel_index(config, subdir)).items():
-            build = r["build"].split("_")  # the build number is one token of it, mostly the last
-            if str(r["build_number"]) in build:
-                build.pop(len(build) - 1 - build[::-1].index(str(r["build_number"])))
-            build = "_".join(build)
-            variant = re.search(r"h_?[0-9a-f]{7}(?![0-9a-f])", build)
-            tag = re.sub(r"_+", "_", build.replace(variant[0], "") if variant else build).strip("_")
+            tag, variant = _tag(r)
             record = PackageRecord(r["name"], r["version"], BuildString(r["build"]), r["build_number"], subdir)
             records.append((f"{subdir}/{file_name}", record, r.get("depends", []),
-                            (subdir, r["name"], r["version"], tag), variant[0] if variant else ""))
+                            (subdir, r["name"], r["version"], tag), variant))
 
     variants: dict[tuple, dict[int, set]] = {}  # group -> build number -> hashes
     for _, record, _, group, variant in records:

@@ -62,7 +62,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`,
 `port add`, `port status`, `port update`, `port try`.
 
 - `port add` (so also `port try`) applies the ad-hoc fixes in `FIXES` of
@@ -213,6 +213,22 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
   uploads the packages of each recipe as soon as it is built, so a long or
   failing build later in the run does not hold them back. A package with a
   problem is not uploaded and its build counts as failed.
+- `sizes` reports the size of each built package and its extracted size: the
+  regular files in the `pkg-` archive, so what it installs; not the metadata
+  in `info-`. `old` is the build it replaces on our channel: same platform
+  folder, name, tag (as `prune-channel` defines it, below) and ABI flavor
+  (from the `emscripten-abi` pin: the build string has the flavor only in its
+  hash); of those the highest version that is not above the package's own (so
+  python 3.14 is not compared with 3.15), then the highest build number. A
+  file with the same name but another content is an old build too (rebuilt
+  without a new build number); the very same file (copied by `build`) is left
+  out (`existing`). The extracted size of `old` needs a download, not done
+  above `--max-download` MB. An unreadable index or a failed download is a
+  note, not an error. `--from-json a.json b.json` merges results of several
+  machines. `--markdown` is what the recipes repo posts as a comment on a pull
+  request (posting it is done there, with `gh`, by a workflow with write
+  access). The JSON then comes from the pull request's own code, so it is
+  untrusted: every text in the Markdown goes through `_code` in `sizes.py`.
 - `upload` asks the channel for each file first and uploads only what is
   not there; it reports both lists (`packages`, `existing`).
 - `prune` deletes package files from the output folder when our channel has
@@ -279,6 +295,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
 - `emforge/bump.py`: version updates of one recipe or update group (what `bump` does).
 - `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/verify.py`: rules checked on built packages.
+- `emforge/sizes.py`: extracted size of a package, and the tables of `sizes`.
 - `emforge/prefix.py`: deletes a package file from the prefix.dev channel, with
   an API key or the trusted-publishing identity of the GitHub workflow.
 - `emforge/github.py`: pull requests, with `git` and the `gh` command. This and
