@@ -97,7 +97,7 @@ def test_sizes(repo, tmp_path):
     assert json.loads(run(repo, "--json", "--dry-run"))["packages"][1]["old"]["extracted"] is None
 
     markdown = run(repo, WASM, "--markdown")
-    assert "| 2.5 MB |  | new |" in markdown and "400.0 MB / not measured" in markdown and "/ +50.0 % |" in markdown
+    assert "| 2.5 MB | new package |  |" in markdown and "| 400.0 MB | not measured |" in markdown and "| +50.0 % |" in markdown
     assert markdown.splitlines()[-1].startswith("Total: 4 package(s)")
     assert "foo 1.1 py314h4444444_0" in run(repo)
     assert run(repo, "noarch").strip() == "No packages were built."
@@ -143,7 +143,7 @@ def test_markdown_of_untrusted_json():
     assert len(lines) == 9  # platform, "", header, line, row, "", note, "", totals
     assert not set("\n@<#[\u202e") & set("".join(lines))
     row = lines[4]
-    assert row.count("|") == 6 and row.count("`") == 4 and lines[0].count("`") == lines[6].count("`") == 2
+    assert row.count("|") == 9 and row.count("`") == 4 and lines[0].count("`") == lines[6].count("`") == 2
     # (a link outside of code would be clickable)
     assert all("example.com" not in part for line in lines for part in line.split("`")[::2])
     with pytest.raises(TypeError):  # sizes are numbers

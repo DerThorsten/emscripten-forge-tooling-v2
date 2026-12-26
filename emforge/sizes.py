@@ -39,14 +39,14 @@ def _change(old: int | None, new: int) -> str:
 
 
 def _rows(packages, text) -> list[list[str]]:
-    rows = [["package", ".conda", "extracted", "before (.conda / extracted)", "change (.conda / extracted)"]]
+    rows = [["built here", ".conda", "extracted", "on the channel before", "its .conda", "its extracted", "change of .conda", "change of extracted"]]
     for p in packages:
         name = text(f"{p['name']} {p['version']} {p['build']}") + (" (threads)" if p["flavor"] == "pthreads" else "")
-        before, change = "", "new" if p["new"] else "not compared"
+        before = ["new package" if p["new"] else "not compared", "", "", "", ""]
         if old := p["old"]:
-            before = f"{_human(old['size'])} / {_human(old['extracted'])} ({text(old['version'] + ' ' + old['build'])})"
-            change = f"{_change(old['size'], p['size'])} / {_change(old['extracted'], p['extracted'])}"
-        rows.append([name, _human(p["size"]), _human(p["extracted"]), before, change])
+            before = [text(old["version"] + " " + old["build"]), _human(old["size"]), _human(old["extracted"])]
+            before += [_change(old["size"], p["size"]), _change(old["extracted"], p["extracted"])]
+        rows.append([name, _human(p["size"]), _human(p["extracted"])] + before)
     return rows
 
 
@@ -66,7 +66,7 @@ def table(result: dict, markdown: bool = False) -> list[str]:
     for platform, group in groupby(result["packages"], lambda p: p["platform"]):
         rows = _rows(group, text)
         if markdown:
-            rows.insert(1, ["---", "---:", "---:", "---", "---"])
+            rows.insert(1, ["---", "---:", "---:", "---", "---:", "---:", "---:", "---:"])
             lines += [text(platform), "", *(f"| {' | '.join(row)} |" for row in rows), ""]
         else:
             widths = [max(map(len, column)) for column in zip(*rows)]
