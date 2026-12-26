@@ -247,7 +247,8 @@ def _next_wave(config, graph, recipes: dict, unit: list[dict], size: int, existi
     """The entries of a group, with status `waiting` for the outdated recipes that are not in its next wave.
 
     A wave is the first `size` outdated recipes in build order: what they need
-    of the group is in the same wave or was updated before. It starts when all
+    of the group (to build, at runtime, for tests) is in the same wave or was
+    updated before. It starts when all
     that was updated before is on the channel. Nothing is remembered: this
     follows from the recipes and the channel.
     """
@@ -262,7 +263,20 @@ def _next_wave(config, graph, recipes: dict, unit: list[dict], size: int, existi
     recipe_of = {o.name: recipe for recipe in outdated for o in recipes[recipe]}
     order = build_order(graph, recipe_of, group={name: name for name in graph} | recipe_of)
     order += [recipe for recipe in outdated if recipe not in order]  # (two recipes may produce the same package name)
-    wave = {recipe: i // size + 1 for i, recipe in enumerate(order)}
+    # Recipes that need each other (at runtime or for tests; build_order cut
+    # that cycle) are in one wave, even if it gets larger than `size`: the old
+    # version of one cannot be installed next to the new version of the other.
+    label = {name: name for name in graph} | recipe_of
+    needs = nx.DiGraph((label[a], label[b]) for a, b in graph.edges)
+    cycle = {recipe: i for i, members in enumerate(nx.strongly_connected_components(needs)) for recipe in members}
+    wave, number, taken = {}, 1, 0
+    for recipe in order:
+        if recipe not in wave:
+            together = [r for r in order if cycle.get(r, r) == cycle.get(recipe, recipe)]
+            if taken and taken + len(together) > size:
+                number, taken = number + 1, 0
+            wave |= dict.fromkeys(together, number)
+            taken += len(together)
     reason = f"{group}: in wave {{}} of {max(wave.values())}; each starts when the one before is on the channel"
     return [e | {"status": "waiting", "reason": reason.format(wave[e["recipe"]])} if wave.get(e["recipe"], 1) > 1 else e for e in unit]
 

@@ -206,6 +206,13 @@ def test_waves(repo, channel):
         bump_group(repo, group_wave=0)
 
 
+def test_recipes_that_need_each_other_are_in_one_wave(repo):
+    group(repo, up2="requirements:\n  run:\n  - up\n")
+    recipe = repo / "recipes/recipes_wasm/up/recipe.yaml"
+    recipe.write_text(recipe.read_text() + "requirements:\n  host:\n  - up2\n")
+    assert bump_group(repo, group_wave=1)[0] == [("updated", "2.0.0")] * 2
+
+
 @pytest.mark.parametrize(
     "settings, status, reason",
     [
