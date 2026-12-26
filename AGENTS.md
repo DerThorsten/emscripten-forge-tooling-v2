@@ -247,7 +247,11 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   without a new build number); the very same file (copied by `build`) is left
   out (`existing`). The extracted size of `old` needs a download, not done
   above `--max-download` MB. An unreadable index or a failed download is a
-  note, not an error. `--from-json a.json b.json` merges results of several
+  note, not an error. Each package also has its 10 largest files (`largest`)
+  and the summed size per file ending (`endings`); the tables show them for
+  one build per package name (its variants differ little), in Markdown folded
+  and only if the comment stays short enough.
+  `--from-json a.json b.json` merges results of several
   machines. `--markdown` is what the recipes repo posts as a comment on a pull
   request (posting it is done there, with `gh`, by a workflow with write
   access). The JSON then comes from the pull request's own code, so it is

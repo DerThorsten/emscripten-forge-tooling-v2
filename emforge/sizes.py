@@ -7,17 +7,35 @@ from itertools import groupby
 from pathlib import Path
 
 MAX_MARKDOWN = 60_000  # characters; a GitHub comment may have 65536
+LARGEST = 10  # files and file endings shown per package
 
 
-def extracted_size(path: Path) -> int:
-    """What a .conda file installs: the sum of the sizes of the regular files in its `pkg-` archive.
+def contents(path: Path) -> dict:
+    """What a .conda file installs, from the regular files in its `pkg-` archive.
 
-    Not counted: the package's metadata (the `info-` archive) and links.
+    `extracted`: the sum of their sizes; `largest`: the 10 largest as (path,
+    size); `endings`: the summed size per file ending (`.wasm`; "" if the
+    name has none), largest first. Not counted: the package's metadata (the
+    `info-` archive) and links.
     """
     with zipfile.ZipFile(path) as archive:
         content = next(name for name in archive.namelist() if name.startswith("pkg-"))
         with tarfile.open(fileobj=archive.open(content), mode="r|zst") as tar:
-            return sum(m.size for m in tar if m.isfile())
+            files = [(m.name, m.size) for m in tar if m.isfile()]
+    endings = {}
+    for name, size in files:
+        ending = Path(name).suffix
+        endings[ending] = endings.get(ending, 0) + size
+    by_size = lambda item: (-item[1], item[0])  # noqa: E731
+    return {
+        "extracted": sum(size for _, size in files),
+        "largest": [list(f) for f in sorted(files, key=by_size)[:LARGEST]],
+        "endings": dict(sorted(endings.items(), key=by_size)),
+    }
+
+
+def extracted_size(path: Path) -> int:
+    return contents(path)["extracted"]
 
 
 def _code(text) -> str:
@@ -59,8 +77,27 @@ def _total(packages: list[dict]) -> str:
     return line
 
 
+def _contents(packages: list[dict], markdown: bool) -> list[str]:
+    """The largest files and the size per file ending, of one build per package name (its variants differ little)."""
+    text = _code if markdown else str
+    lines = []
+    for name, group in groupby(sorted(packages, key=lambda p: p["name"]), lambda p: p["name"]):
+        package = next(group)
+        if not package.get("largest"):
+            continue
+        title = text(f"{package['name']} {package['version']} {package['build']} ({package['platform']})")
+        files = [f"{text(path)}: {_human(size)}" for path, size in package["largest"][:LARGEST]]
+        endings = [f"{text(ending or 'no ending')}: {_human(size)}" for ending, size in list(package["endings"].items())[:LARGEST]]
+        if markdown:
+            lines += [f"<details><summary>{title}: largest files, size per file ending</summary>", ""]
+            lines += [f"- {line}" for line in files] + ["", "Per file ending: " + ", ".join(endings), "", "</details>", ""]
+        else:
+            lines += [f"{title}: largest files", *(f"  {line}" for line in files), "  per file ending: " + ", ".join(endings)]
+    return lines
+
+
 def table(result: dict, markdown: bool = False) -> list[str]:
-    """The lines of a table per platform folder, the notes and the totals."""
+    """The lines of a table per platform folder, the notes, the contents of each package and the totals."""
     text = _code if markdown else str
     lines = []
     for platform, group in groupby(result["packages"], lambda p: p["platform"]):
@@ -75,4 +112,7 @@ def table(result: dict, markdown: bool = False) -> list[str]:
         lines += [text(note), ""] if markdown else [note]
     if markdown and sum(len(line) + 1 for line in lines) > MAX_MARKDOWN:
         lines = ["Too many packages for a table here.", ""]
+    details = _contents(result["packages"], markdown)
+    if not markdown or sum(len(line) + 1 for line in lines + details) <= MAX_MARKDOWN:
+        lines += details
     return lines + [_total(result["packages"]) if result["packages"] else "No packages were built."]
