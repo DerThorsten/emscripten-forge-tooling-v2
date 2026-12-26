@@ -203,6 +203,12 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
     A recipe says what it allows in its `extra` section:
     `version-updates: {allow: minor, reason: ...}` with major (default),
     minor, patch, none, or a limit such as "<5". Prereleases are never taken.
+    An R package from CRAN only goes to versions conda-forge has natively
+    (`waiting` if there is no newer one); `conda-forge: false` turns this off,
+    `true` turns it on for any other package.
+
+    The recipe's patches are tried on the new source; those that do not apply
+    are listed (and named in the pull request), the recipe is updated anyway.
 
     Recipes with the same `version-updates: {group: <name>}` belong together:
     if one cannot be updated, none is (`blocked`, with the reason), and those
@@ -237,6 +243,8 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
             versions = f" {r['current']} -> {r.get('version') or r['latest']}" if "latest" in r else ""
             versions += " (found by probing)" if versions and "found_by" in r else ""
             lines.append(f"{r['status']}: {r['recipe']}{versions}" + (f" ({r['reason']})" if "reason" in r else ""))
+            lines += [f"  does not apply: {patch}" for patch in r.get("patches_failed", [])]
+            lines += [f"  patches not tried: {r['patches_unchecked']}"] if "patches_unchecked" in r else []
     _emit(common, results, lines + [f"{sum(r['status'] == 'up to date' for r in results)} recipe(s) are up to date"])
     if any(r["status"] == "failed" for r in results):
         raise SystemExit(1)

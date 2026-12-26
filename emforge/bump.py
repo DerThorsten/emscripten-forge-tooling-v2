@@ -12,14 +12,20 @@ section:
         repo: https://github.com/madler/zlib   # where the tags are, if the
                                                # source url does not say
         group: passagemath  # recipes with the same group are updated together
+        conda-forge: false  # do (not) stay at the versions conda-forge has;
+                            # default: true for r-* packages from CRAN
 
+R packages are cross built against the native ones of conda-forge, which must
+have the same version (`native_versions`).
 `skip-auto-updates: true` (the old way to opt out) is the same as `allow: none`.
 A group is updated if all its members can be (`group_problem`), in waves if it
 is large (`_next_wave` in `api.py`).
 Prereleases are never taken. The recipe is edited as text, so comments and
 layout stay: the version, the checksum of each source whose url changed, and
 the build number (back to 0). If the file has a new name at PyPI (foo-bar-1.0
--> foo_bar-2.0), its name in the url is changed too.
+-> foo_bar-2.0), its name in the url is changed too. The recipe's patches are
+tried on the new source (`failing_patches`); one that does not apply is
+reported, the recipe is updated all the same.
 """
 
 import collections
@@ -41,6 +47,7 @@ from .runner import Runner, open_url
 
 VERSION = r"\d+(?:[.-]\d+)*"  # (1.8-5: R packages, imagemagick)
 PYPI = r"https://(?:pypi\.io|pypi\.org|pypi\.python\.org|files\.pythonhosted\.org)/packages/source/./([^/]+)/"
+CRAN = r"https://cran\.r-project\.org/src/contrib/([^/_]+)_"
 TIMEOUT = 20  # seconds without an answer
 MAX_PROBES = 30  # files asked for per recipe
 
@@ -101,7 +108,7 @@ def index_versions(url: str) -> list[str] | None:
         versions = [v for v, files in releases.items() if any(f["packagetype"] == "sdist" and not f["yanked"] for f in files)]
     elif match := re.match(r"https://registry\.npmjs\.org/(.+?)/-/", url):
         versions = list(_json(f"https://registry.npmjs.org/{match[1]}")["versions"])
-    elif match := re.match(r"https://cran\.r-project\.org/src/contrib/([^/_]+)_", url):
+    elif match := re.match(CRAN, url):
         # (only says the newest version)
         with open_url(f"https://cran.r-project.org/web/packages/{match[1]}/DESCRIPTION", timeout=TIMEOUT) as response:
             versions = re.findall(r"^Version:\s*(\S+)", response.read().decode(errors="replace"), re.MULTILINE)
@@ -113,6 +120,21 @@ def index_versions(url: str) -> list[str] | None:
         return None
     # (nothing at all: not understood, which is not "nothing newer")
     return [v for v in versions if re.fullmatch(VERSION, v)] or None
+
+
+def native_versions(name: str) -> list[str]:
+    """The versions of a package that conda-forge has for linux-64 or noarch, oldest first, spelled as at CRAN
+    (2.10_26 -> 2.10-26); empty if conda-forge does not have the package."""
+    try:
+        with _host_locks["api.anaconda.org"]:
+            files = _json(f"https://api.anaconda.org/package/conda-forge/{name}")["files"]
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return []
+        raise
+    # (a withdrawn file has the label "broken" instead of "main")
+    versions = {f["version"].replace("_", "-") for f in files if f["attrs"].get("subdir") in ("linux-64", "noarch") and "main" in f["labels"]}
+    return sorted((v for v in versions if re.fullmatch(VERSION, v)), key=_key)
 
 
 def allowed(allow: str, current: str, version: str) -> bool:
@@ -228,7 +250,9 @@ def check(config: Config, runner: Runner, outputs: list[Output]) -> dict:
     """Is there a newer version for the recipe of `outputs` (all of one recipe)?
 
     `status` is `outdated` if so (`version`: the one to update to), else it
-    says with `reason` why not. `found_by: probing` if no list of versions was
+    says with `reason` why not (`waiting`: conda-forge does not have a newer
+    native package yet; if it has one, but not the newest, an `outdated` entry
+    has that reason). `found_by: probing` if no list of versions was
     found and the next ones were tried: there may be newer ones.
     """
     first = outputs[0]
@@ -271,7 +295,18 @@ def check(config: Config, runner: Runner, outputs: list[Output]) -> dict:
     newer = sorted((v for v in versions if _key(v) > _key(current)), key=_key)
     if not newer:
         return done("up to date")
-    entry["latest"] = newer[-1]
+    entry["latest"] = latest = newer[-1]
+    if settings.get("conda-forge", first.name.startswith("r-") and re.match(CRAN, url)):
+        try:
+            native = native_versions(first.name)
+        except (OSError, ValueError) as error:
+            return done("unknown", f"cannot read the versions of {first.name} on conda-forge: {error}")
+        if native:  # (else there is no native package it could differ from)
+            newer = [v for v in native if _key(v) > _key(current)]
+            if _key(native[-1]) < _key(latest):
+                entry["reason"] = f"the newest native {first.name} on conda-forge is {native[-1]}, not {latest}"
+            if not newer:
+                return done("waiting")
     newer = [v for v in newer if allowed(allow, current, v)]
     if not newer:
         return done("skipped", settings.get("reason") or f"the recipe only allows {allow} updates")
@@ -292,8 +327,50 @@ def _rename_sdist(text: str, url: str, version: str) -> str:
     return text[: lines[0].start(1)] + names[0].replace(version, "${{ version }}") + text[lines[0].end(1) :]
 
 
-def updated_text(config: Config, outputs: list[Output], version: str) -> str:
-    """The recipe.yaml of `outputs` updated to `version`; raises `CannotUpdate`. Nothing is written."""
+def _checksum(urls: list[str]) -> str:
+    """The sha256 of a source, from the first of its mirrors that has it."""
+    for url in urls:
+        try:
+            with open_url(url, timeout=TIMEOUT) as response:
+                return hashlib.file_digest(response, "sha256").hexdigest()
+        except OSError as error:
+            problem = error
+    raise CannotUpdate(f"cannot download {urls[0]}: {problem}")
+
+
+def failing_patches(config: Config, recipe_dir: Path, sources: list[dict]) -> dict:
+    """Which patches of the (rendered) `sources` do not apply: `{"patches_failed": [...]}`, or {} if all do.
+
+    rattler-build applies them, in the build of a recipe that has nothing but
+    these sources. It stops at the first patch that fails, so that one is
+    taken out and the rest is tried again. If it fails for another reason,
+    the result is `{"patches_unchecked": <its error>}`.
+    """
+    failed = []
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(shutil.copytree(recipe_dir, Path(folder) / "recipe"))
+        cmd = [config.rattler_build, "build", "--recipe", str(copy), "--output-dir", f"{folder}/output", "--test", "skip", "--log-style", "plain"]
+        while any(source.get("patches") for source in sources):
+            # (without a script rattler-build would run the build.sh of the recipe)
+            recipe = {"package": {"name": "patches", "version": "0"}, "source": sources, "build": {"script": "exit 0"}}
+            (copy / "recipe.yaml").write_text(json.dumps(recipe))
+            result = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+            if result.returncode == 0:
+                break
+            tried = re.findall(r"Applying patch: .*?/recipe/(.+)\n\s*Error:", result.stderr)
+            if not tried or tried[0] in failed:
+                error = result.stderr[result.stderr.rfind("Error:") :].strip()
+                return {"patches_unchecked": error[:500]} | ({"patches_failed": failed} if failed else {})
+            failed += tried
+            sources = [s | {"patches": [p for p in s.get("patches") or [] if p not in failed]} for s in sources]
+    return {"patches_failed": failed} if failed else {}
+
+
+def updated_text(config: Config, outputs: list[Output], version: str) -> tuple[str, dict]:
+    """The recipe.yaml of `outputs` updated to `version`, and what `failing_patches` says of it.
+
+    Raises `CannotUpdate`. Nothing is written.
+    """
     first = outputs[0]
     # The new checksums: render the recipe with the new version (the urls are
     # made from it) and download what changed.
@@ -313,14 +390,12 @@ def updated_text(config: Config, outputs: list[Output], version: str) -> str:
     changed = [(old, new) for old, new in zip(first.sources, output.sources) if old["url"] != new["url"]]
     if not changed or len(output.sources) != len(first.sources):
         raise CannotUpdate("the version is not what the source url is made from")
-    for old, new in changed:
-        try:
-            with open_url(new["url"], timeout=TIMEOUT) as response:
-                checksum = hashlib.file_digest(response, "sha256").hexdigest()
-        except OSError as error:
-            raise CannotUpdate(f"cannot download {new['url']}: {error}")
-        text = text.replace(old["sha256"], checksum)
-    return re.sub(r"^(\s*(?:build_)?number:\s*)\d+(\s*)$", r"\g<1>0\g<2>", text, count=1, flags=re.MULTILINE)
+    checksums = {old["sha256"]: _checksum(new["urls"]) for old, new in changed}
+    for old, new in checksums.items():
+        text = text.replace(old, new)
+    text = re.sub(r"^(\s*(?:build_)?number:\s*)\d+(\s*)$", r"\g<1>0\g<2>", text, count=1, flags=re.MULTILINE)
+    sources = [s | {"sha256": checksums.get(s["sha256"], s["sha256"])} if s.get("sha256") else s for s in output.all_sources]
+    return text, failing_patches(config, first.recipe_dir, sources)
 
 
 def update(config: Config, runner: Runner, recipes: dict[str, list[Output]], unit: list[dict]) -> list[dict]:
@@ -328,7 +403,8 @@ def update(config: Config, runner: Runner, recipes: dict[str, list[Output]], uni
 
     `recipes`: the outputs of each recipe. Returns the entries with their new
     status: `unknown` for a recipe that cannot be updated, the other outdated
-    ones are then `blocked`.
+    ones are then `blocked`. An updated one has `patches_failed` if patches do
+    not apply to the new source, `patches_unchecked` if they could not be tried.
     """
     outdated = [e for e in unit if e["status"] == "outdated"]
 
@@ -346,8 +422,9 @@ def update(config: Config, runner: Runner, recipes: dict[str, list[Output]], uni
         unit = [e | {"status": "unknown", "reason": str(texts[e["recipe"]])} if e in failed else e for e in unit]
         return with_status(unit, "blocked", problem)
     if not runner.dry_run:
-        for recipe, text in texts.items():
+        for recipe, (text, _) in texts.items():
             (recipes[recipe][0].recipe_dir / "recipe.yaml").write_text(text)
+    unit = [e | texts[e["recipe"]][1] if e["recipe"] in texts else e for e in unit]
     return with_status(unit, "would update" if runner.dry_run else "updated")
 
 

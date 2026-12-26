@@ -6,12 +6,14 @@ import json
 import shutil
 import subprocess
 import sys
+import tarfile
 import urllib.error
 from pathlib import Path
 
 import pytest
 
 import emforge
+from emforge import cli
 from emforge.bump import MAX_PROBES, allowed, index_versions, next_versions, probe, repository, tag_versions
 
 DATA = Path(__file__).parent / "data" / "repo"
@@ -153,6 +155,54 @@ def test_a_source_that_is_not_there_changes_nothing(repo):
     result, text = bump(repo)
     assert result["status"] == "unknown" and "cannot download" in result["reason"]
     assert "version: 1.2.3" in text
+
+
+PATCH = "--- a/{file}\n+++ b/{file}\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n"
+
+
+def patched(repo):
+    """Give `up` three patches: only the one of kept.txt applies to 2.0.0, which has another changed.txt and no gone.txt."""
+    recipe = repo / "recipes/recipes_wasm/up"
+    (recipe / "patches").mkdir()
+    for name in ("changed", "kept", "gone"):
+        (recipe / f"patches/{name}.patch").write_text(PATCH.format(file=f"src/{name}.txt"))
+    text = (recipe / "recipe.yaml").read_text()
+    patches = "  patches:\n  - patches/changed.patch\n  - patches/kept.patch\n  - patches/gone.patch\n"
+    (recipe / "recipe.yaml").write_text(text.replace("build:\n", patches + "build:\n"))
+    with tarfile.open(repo.parent / "upstream/up-2.0.0.tar.gz", "w:gz") as archive:
+        for name, content in (("changed", b"other\nlines\n"), ("kept", b"one\ntwo\nthree\n")):
+            file = tarfile.TarInfo(f"up-2.0.0/src/{name}.txt")
+            file.size = len(content)
+            archive.addfile(file, io.BytesIO(content))
+
+
+def test_patches_that_do_not_apply(repo, capsys):
+    patched(repo)
+    failed = ["patches/changed.patch", "patches/gone.patch"]
+    result, _ = bump(repo, dry_run=True)
+    assert result["status"] == "would update" and result["patches_failed"] == failed
+    cli.app(["bump", "up", "--dry-run", "--config", str(repo / "emforge.toml")], exit_on_error=False, result_action="return_value")
+    assert "  does not apply: patches/gone.patch\n" in capsys.readouterr().out
+    result, text = bump(repo)
+    assert result["status"] == "updated" and result["patches_failed"] == failed
+    assert "version: 2.0.0 " in text and "- patches/gone.patch\n" in text  # (the recipe keeps its patches)
+
+
+def test_patches_that_apply(repo):
+    patched(repo)
+    recipe = repo / "recipes/recipes_wasm/up/recipe.yaml"
+    recipe.write_text(recipe.read_text().replace("  - patches/changed.patch\n", "").replace("  - patches/gone.patch\n", ""))
+    (recipe.parent / "build.sh").write_text("exit 1\n")  # (is not run)
+    result, _ = bump(repo)
+    assert result["status"] == "updated" and not {"patches_failed", "patches_unchecked"} & set(result)
+
+
+def test_patches_that_cannot_be_tried(repo):
+    patched(repo)
+    recipe = repo / "recipes/recipes_wasm/up/recipe.yaml"
+    recipe.write_text(recipe.read_text().replace("  url: ", "- url: ").replace("build:\n", f"- url: file:///not/there.zip\n  sha256: {'0' * 64}\nbuild:\n"))
+    result, _ = bump(repo)
+    assert result["status"] == "updated" and result["patches_unchecked"].startswith("Error:")
 
 
 def group(repo, up2="", version="1.2.3"):
@@ -325,3 +375,31 @@ def test_an_r_package(repo, web):
     source(repo, "1.8.5", f"{cran}/up_${{{{ version }}}}.tar.gz")  # (its package version would be 1.8-17)
     result, _ = bump(repo)
     assert result["status"] == "unknown" and "replace" in result["reason"]
+
+
+@pytest.mark.parametrize(
+    "native, settings, status, version, reason",
+    [
+        (["1.8_5"], "", "waiting", None, "the newest native r-up on conda-forge is 1.8-5, not 1.8-17"),
+        (["1.8_5", "1.8_9", "1.8_10"], "", "updated", "1.8-10", "the newest native r-up on conda-forge is 1.8-10, not 1.8-17"),
+        (["1.8_5", "1.8_17"], "", "updated", "1.8-17", None),
+        (None, "", "updated", "1.8-17", None),  # conda-forge does not have the package at all
+        (["1.8_5"], "extra:\n  version-updates:\n    conda-forge: false\n", "updated", "1.8-17", None),
+    ],
+)
+def test_an_r_package_waits_for_conda_forge(repo, web, native, settings, status, version, reason):
+    cran = "https://cran.r-project.org/src/contrib"
+    source(repo, "1.8-5", f"\n  - {cran}/up_${{{{ version }}}}.tar.gz\n  - {cran}/Archive/up/up_${{{{ version }}}}.tar.gz", '${{ version | replace("-", "_") }}')
+    recipe = repo / "recipes/recipes_wasm/up/recipe.yaml"
+    recipe.write_text(recipe.read_text().replace("package:\n  name: up\n", "package:\n  name: r-up\n") + settings)
+    web["https://cran.r-project.org/web/packages/up/DESCRIPTION"] = b"Package: up\nVersion: 1.8-17\n"
+    web[f"{cran}/up_1.8-17.tar.gz"] = b"new"
+    web[f"{cran}/Archive/up/up_1.8-10.tar.gz"] = b"not the newest"  # (the second url of the source)
+    if native is not None:
+        files = [{"version": v, "attrs": {"subdir": "linux-64"}, "labels": ["main"]} for v in native]
+        files.append({"version": "1.8_17", "attrs": {"subdir": "linux-64"}, "labels": ["broken"]})
+        files.append({"version": "1.8_17", "attrs": {"subdir": "win-64"}, "labels": ["main"]})
+        web["https://api.anaconda.org/package/conda-forge/r-up"] = json.dumps({"files": files}).encode()
+    (result,) = emforge.bump("r-up", config=repo / "emforge.toml")
+    assert (result["status"], result.get("version"), result.get("reason"), result["latest"]) == (status, version, reason, "1.8-17")
+    assert f"  version: {version or '1.8-5'}\n" in recipe.read_text()
