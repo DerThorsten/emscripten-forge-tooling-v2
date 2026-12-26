@@ -11,8 +11,10 @@ section:
         reason: 5.x needs a new ABI
         repo: https://github.com/madler/zlib   # where the tags are, if the
                                                # source url does not say
+        group: passagemath  # recipes with the same group are updated together
 
 `skip-auto-updates: true` (the old way to opt out) is the same as `allow: none`.
+A group is updated all or nothing, see `group_problem`.
 Prereleases are never taken. The recipe is edited as text, so comments and
 layout stay: the version, the checksum of each source whose url changed, and
 the build number (back to 0). If the file has a new name at PyPI (foo-bar-1.0
@@ -29,6 +31,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .config import Config
@@ -41,6 +44,10 @@ TIMEOUT = 20  # seconds without an answer
 MAX_PROBES = 30  # files asked for per recipe
 
 _host_locks = collections.defaultdict(threading.Lock)  # for one request at a time per server
+
+
+class CannotUpdate(Exception):
+    """A recipe cannot be updated to the version found; says why."""
 
 
 def _key(version: str) -> tuple[int, ...]:
@@ -188,6 +195,34 @@ def _probe_source(config: Config, first: Output, text: str, current: str, allow:
     return probe(lambda version: _file_exists(url_of(version)), current, allow)
 
 
+def group_of(output: Output) -> str | None:
+    """The update group the recipe of `output` names."""
+    group = (output.extra.get("version-updates") or {}).get("group")
+    return None if group is None else str(group)
+
+
+def short_name(entry: dict) -> str:
+    return min(entry["packages"], key=len)  # (of libtorch and pytorch: pytorch)
+
+
+def group_problem(entries: list[dict]) -> str | None:
+    """Why the recipes of a group (what `check` says of each) cannot be updated together; None if they can.
+
+    Every member must have a newer version or be up to date. Each goes to its
+    own newest version, but members that all have the same version now must
+    also have the same one afterwards.
+    """
+    for entry in entries:
+        if entry["status"] not in ("outdated", "up to date"):
+            return f"{short_name(entry)}: {entry['reason']}"
+    newest = {short_name(e): e.get("version", e["current"]) for e in entries}
+    if len({e["current"] for e in entries}) == 1 and len(set(newest.values())) > 1:
+        top = max(newest.values(), key=_key)
+        behind = ", ".join(f"{name} ({version})" for name, version in newest.items() if version != top)
+        return f"all have version {entries[0]['current']} now, but these cannot go to {top}: {behind}"
+    return None
+
+
 def check(config: Config, runner: Runner, outputs: list[Output]) -> dict:
     """Is there a newer version for the recipe of `outputs` (all of one recipe)?
 
@@ -197,6 +232,8 @@ def check(config: Config, runner: Runner, outputs: list[Output]) -> dict:
     """
     first = outputs[0]
     entry = {"recipe": str(first.recipe_dir), "packages": sorted({o.name for o in outputs})}
+    if group := group_of(first):
+        entry["group"] = group
 
     def done(status, reason=None):
         return entry | {"status": status} | ({"reason": reason} if reason else {})
@@ -254,17 +291,12 @@ def _rename_sdist(text: str, url: str, version: str) -> str:
     return text[: lines[0].start(1)] + names[0].replace(version, "${{ version }}") + text[lines[0].end(1) :]
 
 
-def update(config: Config, runner: Runner, outputs: list[Output], entry: dict) -> dict:
-    """Update the recipe of `outputs` to the version `check` found; returns `entry` with the new status."""
-    first, version = outputs[0], entry["version"]
-    path = first.recipe_dir / "recipe.yaml"
-
-    def done(status, reason=None):
-        return entry | {"status": status} | ({"reason": reason} if reason else {})
-
+def updated_text(config: Config, outputs: list[Output], version: str) -> str:
+    """The recipe.yaml of `outputs` updated to `version`; raises `CannotUpdate`. Nothing is written."""
+    first = outputs[0]
     # The new checksums: render the recipe with the new version (the urls are
     # made from it) and download what changed.
-    text = _with_version(path.read_text(), version)
+    text = _with_version((first.recipe_dir / "recipe.yaml").read_text(), version)
     try:
         output = _render(config, first, text)
         renamed = _rename_sdist(text, output.sources[0]["url"], version) if output.sources else text
@@ -272,22 +304,52 @@ def update(config: Config, runner: Runner, outputs: list[Output], entry: dict) -
             text = renamed
             output = _render(config, first, text)
     except RuntimeError as error:
-        return done("unknown", f"the recipe does not render with version {version}: {error}")
+        raise CannotUpdate(f"the recipe does not render with version {version}: {error}")
     except (OSError, ValueError) as error:
-        return done("unknown", f"cannot read the files of version {version} at PyPI: {error}")
+        raise CannotUpdate(f"cannot read the files of version {version} at PyPI: {error}")
     if "-" in output.version:
-        return done("unknown", f'a package version cannot be {version}; use version: ${{{{ version | replace("-", "_") }}}} in the package section')
+        raise CannotUpdate(f'a package version cannot be {version}; use version: ${{{{ version | replace("-", "_") }}}} in the package section')
     changed = [(old, new) for old, new in zip(first.sources, output.sources) if old["url"] != new["url"]]
     if not changed or len(output.sources) != len(first.sources):
-        return done("unknown", "the version is not what the source url is made from")
+        raise CannotUpdate("the version is not what the source url is made from")
     for old, new in changed:
         try:
             with open_url(new["url"], timeout=TIMEOUT) as response:
                 checksum = hashlib.file_digest(response, "sha256").hexdigest()
         except OSError as error:
-            return done("unknown", f"cannot download {new['url']}: {error}")
+            raise CannotUpdate(f"cannot download {new['url']}: {error}")
         text = text.replace(old["sha256"], checksum)
-    text = re.sub(r"^(\s*(?:build_)?number:\s*)\d+(\s*)$", r"\g<1>0\g<2>", text, count=1, flags=re.MULTILINE)
+    return re.sub(r"^(\s*(?:build_)?number:\s*)\d+(\s*)$", r"\g<1>0\g<2>", text, count=1, flags=re.MULTILINE)
+
+
+def update(config: Config, runner: Runner, recipes: dict[str, list[Output]], unit: list[dict]) -> list[dict]:
+    """Update the outdated recipes of a `unit` (the entries of a group, or of one recipe): all or none.
+
+    `recipes`: the outputs of each recipe. Returns the entries with their new
+    status: `unknown` for a recipe that cannot be updated, the others of its
+    group are then `blocked`.
+    """
+    outdated = [e for e in unit if e["status"] == "outdated"]
+
+    def text_of(entry):
+        try:
+            return updated_text(config, recipes[entry["recipe"]], entry["version"])
+        except CannotUpdate as error:
+            return error
+
+    with ThreadPoolExecutor() as pool:
+        texts = {e["recipe"]: text for e, text in zip(outdated, pool.map(text_of, outdated))}
+    errors = {recipe: str(text) for recipe, text in texts.items() if isinstance(text, CannotUpdate)}
+    if errors:
+        unit = [e | {"status": "unknown", "reason": errors[e["recipe"]]} if e["recipe"] in errors else e for e in unit]
+        return with_status(unit, "blocked", f"group {unit[0].get('group')}: {group_problem(unit)}")
     if not runner.dry_run:
-        path.write_text(text)
-    return done("would update" if runner.dry_run else "updated")
+        for recipe, text in texts.items():
+            (recipes[recipe][0].recipe_dir / "recipe.yaml").write_text(text)
+    return with_status(unit, "would update" if runner.dry_run else "updated")
+
+
+def with_status(unit: list[dict], status: str, reason: str | None = None) -> list[dict]:
+    """`unit` with this status for its outdated recipes."""
+    new = {"status": status} | ({"reason": reason} if reason else {})
+    return [e | new if e["status"] == "outdated" else e for e in unit]

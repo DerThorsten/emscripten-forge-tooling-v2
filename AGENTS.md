@@ -110,6 +110,15 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
   cannot update a recipe whose version is computed or whose url needs more
   than the version (sqlite, python). `--limit N`: at most N recipes, the
   others are reported as `outdated`.
+- `extra: version-updates: group: <name>`: `bump` updates the recipes with the
+  same group together or not at all. Naming one means all of them, and they
+  count as one for `--limit`. If a member is neither outdated nor up to date
+  (also with `allow: none`), or its new source cannot be downloaded, the
+  outdated ones are `blocked`; the reason names that member. Each member goes
+  to its own newest version, but if all have the same version now, they must
+  also get the same new one, else the group is blocked and the reason lists
+  those that lag. A group whose members all have `allow: none` is never
+  proposed; the group then only says what belongs together.
 - `bump --pull-requests` leaves the working tree alone and opens one pull
   request per outdated recipe instead: branch `bump/<name>-<version>` from
   the default branch (which must be checked out, without changes), one
@@ -117,11 +126,12 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
   the recipe. Nothing is remembered: GitHub is asked for all pull requests,
   and a version whose branch has one, open, merged or closed (declined), is
   skipped with that reason; it does not count for `--limit`. The first git
-  or GitHub error stops the run (status `failed`, exit code 1). Not done:
-  rebuilding dependents, the pins in the variant file, several recipes in
-  one pull request (recipes that must be updated together, like the llvm
-  ones, get one each), closing the pull request of a version when a newer
-  one is proposed.
+  or GitHub error stops the run (status `failed`, exit code 1). A group gets
+  one pull request with one commit: branch `bump/<group>-<version>`,
+  `<group>: <old> -> <new>`; if its members have different versions,
+  `bump/<group>-<hash of the new versions>`, `<group>: N version updates`.
+  Not done: rebuilding dependents, the pins in the variant file, closing the
+  pull request of a version when a newer one is proposed.
 
 - `[port] prefixed = "<folder>"` in emforge.toml: a folder in the recipes
   repo with our fixed versions of old recipes that do not work unchanged,
@@ -255,7 +265,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `upload`, 
   later merges old-repo changes into them (3-way per file, local changes are
   kept), and takes recipes out again (`port try`). State is `ported.json` in the recipes repo. It only changes files in
   the working tree; it does not commit or open pull requests.
-- `emforge/bump.py`: version updates of one recipe (what `bump` does).
+- `emforge/bump.py`: version updates of one recipe or update group (what `bump` does).
 - `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/verify.py`: rules checked on built packages.
 - `emforge/prefix.py`: deletes a package file from the prefix.dev channel, with

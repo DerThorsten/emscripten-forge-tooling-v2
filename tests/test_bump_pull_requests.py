@@ -106,6 +106,49 @@ def test_limit(github):
     assert len(github.created()) == 1
 
 
+def group(github, up2=""):
+    """Put `up` and `up2` in one group, with other settings for `up2`, committed on main."""
+    for name, settings in (("up", ""), ("up2", up2)):
+        recipe = github.root / f"recipes/recipes_wasm/{name}/recipe.yaml"
+        text = recipe.read_text().replace("version: 1.2.3 ", "version: 1.2.4 ") if settings else recipe.read_text()
+        recipe.write_text(text + "    group: g\n" + settings)
+    github.git("commit", "-q", "-a", "-m", "a group")
+
+
+def test_one_pull_request_per_group(github):
+    group(github)
+    results = github.bump("up", limit=1)
+    assert [(r["status"], r["branch"], r["title"]) for r in results.values()] == [("opened", "bump/g-2.0.0", "g: 1.2.3 -> 2.0.0")] * 2
+    assert github.git("log", "--format=%s", "main..bump/g-2.0.0") == "g: 1.2.3 -> 2.0.0"  # one commit
+    files = [f"recipes/recipes_wasm/{name}/recipe.yaml" for name in ("up", "up2")]
+    assert github.git("diff", "--name-only", "main", "bump/g-2.0.0").split() == files
+    (created,) = github.created()
+    for name in ("up", "up2"):
+        assert f"- `recipes/recipes_wasm/{name}` ({name}) 1.2.3 -> 2.0.0\n" in created[-1]
+    github.assert_back_on_main()
+
+    pull_request = {"number": 7, "state": "CLOSED", "headRefName": "bump/g-2.0.0", "isCrossRepository": False}
+    (github.gh / "existing.json").write_text(json.dumps([pull_request]))
+    assert [r["status"] for r in github.bump("up").values()] == ["skipped", "skipped"]
+
+
+def test_a_group_with_different_versions(github):
+    group(github, "    allow: minor\n")
+    results = github.bump("up")
+    assert {r["title"] for r in results.values()} == {"g: 2 version updates"}
+    (branch,) = {r["branch"] for r in results.values()}
+    assert len(branch) == len("bump/g-") + 8 and f"refs/heads/{branch}" in github.branches()
+    assert [r["version"] for r in results.values()] == ["2.0.0", "1.3.0"]
+
+
+def test_a_blocked_group_has_no_pull_request(github):
+    group(github)
+    (github.root.parent / "upstream/up-2.0.0.tar.gz").unlink()
+    assert {r["status"] for r in github.bump("up").values()} == {"unknown"}
+    assert not github.created()
+    github.assert_back_on_main()
+
+
 def test_dry_run_changes_nothing(github, capfd):
     results = github.bump("up", "up2", dry_run=True, limit=1)
     assert results["up"]["status"] == "would open" and results["up"]["branch"] == "bump/up-2.0.0"

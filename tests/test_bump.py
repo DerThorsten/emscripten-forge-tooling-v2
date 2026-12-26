@@ -155,6 +155,72 @@ def test_a_source_that_is_not_there_changes_nothing(repo):
     assert "version: 1.2.3" in text
 
 
+def group(repo, up2="", version="1.2.3"):
+    """Put `up` in the group `g`, with a copy `up2` that has this version and these other settings."""
+    up = repo / "recipes/recipes_wasm/up/recipe.yaml"
+    text = up.read_text() + "    group: g\n"
+    up.write_text(text)
+    (repo / "recipes/recipes_wasm/up2").mkdir()
+    text = text.replace("name: up\n", "name: up2\n").replace("version: 1.2.3 ", f"version: {version} ")
+    (repo / "recipes/recipes_wasm/up2/recipe.yaml").write_text(text + up2)
+
+
+def bump_group(repo, **kwargs):
+    """(status, version in the file) of `up` and `up2`, and the entries; only `up` is named."""
+    results = emforge.bump("up", config=repo / "emforge.toml", **kwargs)
+    assert [(r["packages"], r["group"]) for r in results] == [(["up"], "g"), (["up2"], "g")]
+    texts = [(repo / r["recipe"] / "recipe.yaml").read_text() for r in results]
+    return [(r["status"], text.split("version: ")[1].split()[0]) for r, text in zip(results, texts)], results
+
+
+def test_a_group_is_updated_together(repo):
+    group(repo)
+    assert bump_group(repo, dry_run=True)[0] == [("would update", "1.2.3")] * 2
+    assert bump_group(repo, limit=1)[0] == [("updated", "2.0.0")] * 2  # a group counts as one
+    assert bump_group(repo)[0] == [("up to date", "2.0.0")] * 2
+
+
+@pytest.mark.parametrize(
+    "settings, status, reason",
+    [
+        ("    allow: none\n    reason: not now\n", "skipped", "group g: up2: not now"),
+        ("    allow: <1.2.4\n", "skipped", "group g: up2: the recipe only allows <1.2.4 updates"),
+        ("    allow: minor\n", "blocked", "group g: all have version 1.2.3 now, but these cannot go to 2.0.0: up2 (1.3.0)"),
+    ],
+)
+def test_a_member_blocks_its_group(repo, settings, status, reason):
+    group(repo, settings)
+    found, results = bump_group(repo)
+    assert found == [("blocked", "1.2.3"), (status, "1.2.3")]
+    assert results[0]["reason"] == reason
+
+
+def test_a_failed_download_blocks_the_group(repo):
+    group(repo)
+    recipe = repo / "recipes/recipes_wasm/up2/recipe.yaml"
+    recipe.write_text(recipe.read_text().replace("/up-$", "/up2-$"))
+    found, results = bump_group(repo)
+    assert found == [("blocked", "1.2.3"), ("unknown", "1.2.3")]
+    assert results[0]["reason"].startswith("group g: up2: cannot download")
+
+
+def test_a_group_with_different_versions(repo):
+    group(repo, "    allow: minor\n", version="1.2.4")
+    assert bump_group(repo)[0] == [("updated", "2.0.0"), ("updated", "1.3.0")]
+
+
+def test_a_member_that_is_up_to_date_does_not_block(repo):
+    group(repo, version="2.0.0")
+    assert bump_group(repo)[0] == [("updated", "2.0.0"), ("up to date", "2.0.0")]
+
+
+def test_a_group_that_opts_out(repo):
+    group(repo, "    allow: none\n")
+    recipe = repo / "recipes/recipes_wasm/up/recipe.yaml"
+    recipe.write_text(recipe.read_text() + "    allow: none\n")
+    assert bump_group(repo)[0] == [("skipped", "1.2.3")] * 2
+
+
 @pytest.fixture
 def web(monkeypatch):
     """The files on the web: url -> content; everything else is not there."""
