@@ -217,7 +217,10 @@ def files_info(folder: Path) -> dict:
 
 
 def status(config: Config) -> dict:
-    """Which ported recipes changed in the old repo, and which old recipes are not ported."""
+    """Which ported recipes changed in the old repo, and which old recipes are not ported.
+
+    Old recipes in `skip` ([port] in emforge.toml) are not wanted here and not listed.
+    """
     ported = load(config)
     head = _head(config)
     changed, unknown = [], []
@@ -232,7 +235,7 @@ def status(config: Config) -> dict:
             changed.append(dest)
     listing = _git(config, "ls-tree", "-r", "--name-only", head, "--", *_config(config).paths).decode()
     old = {line.removesuffix("/recipe.yaml") for line in listing.splitlines() if line.endswith("/recipe.yaml")}
-    unported = sorted(old - {entry["source"] for entry in ported.values()})
+    unported = sorted(old - {entry["source"] for entry in ported.values()} - set(_config(config).skip))
     up_to_date = len(ported) - len(changed) - len(unknown)
     return {"changed": changed, "unknown": unknown, "up_to_date": up_to_date, "unported": unported}
 

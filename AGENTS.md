@@ -172,6 +172,11 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   deletes the prefixed folder of a recipe that passed. A prefixed folder of
   a recipe that is not in the old repo, or already ported, is ignored.
 
+- `[port] skip = ["recipes/recipes_wasm/foo"]` in emforge.toml: old recipes
+  (their paths in the old repo) that are not wanted here. They are not
+  listed as unported, so `port status`, `port try` and the website leave
+  them out.
+
 - `port try` ports old recipes unchanged and keeps those that work: it
   renders the unported old recipes from an export of the old repo (so
   `--dry-run` changes nothing), orders the selected ones (`--limit N`: the
