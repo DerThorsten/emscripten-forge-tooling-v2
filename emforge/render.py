@@ -17,6 +17,10 @@ from .config import Config
 # Requirement kinds, in the order they are needed during a build.
 KINDS = ("build", "host", "run", "test")
 
+# The ABI flavors of a wasm package, by the compiler that makes them: without
+# and with threads.
+FLAVORS = ("emscripten", "emscripten-mt")
+
 
 @dataclass
 class Output:
@@ -89,11 +93,17 @@ def find_recipes(config: Config) -> list[tuple[Path, str | None]]:
     return found
 
 
-def render_command(config: Config, recipe_dir: Path, platform: str | None) -> list[str]:
-    """The rattler-build arguments shared by rendering and building."""
+def render_command(config: Config, recipe_dir: Path, platform: str | None, variant: dict[str, str] = {}) -> list[str]:
+    """The rattler-build arguments shared by rendering and building.
+
+    `variant`: the only value to use for these keys of the variant file. Not
+    for native recipes: the same keys are their gcc or clang and their Python.
+    """
     cmd = [config.rattler_build, "build", "--recipe", str(recipe_dir)]
     if platform:
         cmd += ["--target-platform", platform]
+        for key, value in variant.items():
+            cmd += ["--variant", f"{key}={value}"]
     if config.variant_config.is_file():
         cmd += ["--variant-config", str(config.variant_config)]
     for channel in config.channels:
@@ -101,8 +111,8 @@ def render_command(config: Config, recipe_dir: Path, platform: str | None) -> li
     return cmd + ["--output-dir", str(config.output_dir)]
 
 
-def render_recipe(config: Config, recipe_dir: Path, platform: str | None) -> list[Output]:
-    cmd = render_command(config, recipe_dir, platform) + ["--render-only", "--quiet"]
+def render_recipe(config: Config, recipe_dir: Path, platform: str | None, variant: dict[str, str] = {}) -> list[Output]:
+    cmd = render_command(config, recipe_dir, platform, variant) + ["--render-only", "--quiet"]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip())
@@ -125,12 +135,13 @@ def render_recipe(config: Config, recipe_dir: Path, platform: str | None) -> lis
     ]
 
 
-def render_all(config: Config, platform: str | None = None) -> tuple[list[Output], list[dict]]:
+def render_all(config: Config, platform: str | None = None, variant: dict[str, str] = {}) -> tuple[list[Output], list[dict]]:
     """Render every recipe. Returns the outputs and the recipes that failed.
 
     With `platform`, wasm recipes are rendered for that platform only; native
     recipes are always included because wasm builds need them. The platform
-    `native` selects the native recipes alone.
+    `native` selects the native recipes alone. `variant`: as for
+    `render_command`.
     """
     jobs = [(d, p) for d, p in find_recipes(config) if platform in (None, p) or p is None]
     if platform not in (None, "native") and not any(p == platform for _, p in jobs):
@@ -138,7 +149,7 @@ def render_all(config: Config, platform: str | None = None) -> tuple[list[Output
 
     def job(args):
         try:
-            return render_recipe(config, *args), None
+            return render_recipe(config, *args, variant), None
         except RuntimeError as error:
             return [], {"recipe_dir": str(args[0]), "platform": args[1], "error": str(error)}
 
