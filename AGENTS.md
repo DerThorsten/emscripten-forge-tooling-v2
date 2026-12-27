@@ -256,7 +256,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   uploads the packages of each recipe as soon as it is built, so a long or
   failing build later in the run does not hold them back. A package with a
   problem is not uploaded and its build counts as failed.
-- `sizes` reports the size of each built package and its extracted size: the
+- `sizes` reports the size of each built package (not of those that a native
+  recipe produces, also if they are noarch) and its extracted size: the
   regular files in the `pkg-` archive, so what it installs; not the metadata
   in `info-`. `old` is the build it replaces on our channel: same platform
   folder, name, tag (as `prune-channel` defines it, below) and ABI flavor
