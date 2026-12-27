@@ -12,7 +12,7 @@ import emforge
 from emforge import Error, cli
 
 GH = """#!{python}
-import json, pathlib, sys
+import json, pathlib, subprocess, sys
 folder = pathlib.Path(__file__).parent
 if sys.argv[1:3] == ["repo", "view"]:
     print(json.dumps({{"defaultBranchRef": {{"name": "main"}}}}))
@@ -24,6 +24,17 @@ elif sys.argv[1:3] == ["pr", "create"]:
     with open(folder / "created", "a") as file:
         file.write(json.dumps(sys.argv[3:]) + "\\n")
     print("https://github.com/the/pull/request")
+elif sys.argv[1:3] == ["pr", "merge"]:
+    if (folder / "refuse").exists():
+        sys.exit("Resource not accessible by personal access token")
+    with open(folder / "merged", "a") as file:
+        file.write(json.dumps(sys.argv[3:]) + "\\n")
+elif sys.argv[1] == "api" and "/commits?" in sys.argv[-1]:
+    number = sys.argv[-1].split("/pulls/")[1].split("/")[0]
+    print(json.dumps([json.loads((folder / "commits.json").read_text())[number]]))
+elif sys.argv[1] == "api":
+    path, commit = sys.argv[-1].split("/contents/")[1].split("?ref=")
+    sys.exit(subprocess.run(["git", "show", f"{{commit}}:{{path}}"]).returncode)
 """
 
 

@@ -62,7 +62,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`, `merge-bumps`,
 `port add`, `port status`, `port update`, `port try`.
 
 - `port add` (so also `port try`) applies the ad-hoc fixes in `FIXES` of
@@ -161,6 +161,32 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   declines the wave, so the group stops there until a newer version.
   Not done: rebuilding dependents, the pins in the variant file, closing the
   pull request of a version when a newer one is proposed.
+- `merge-bumps` merges (by rebase, at most `--limit`, 10) the open pull
+  requests from `bump/...` branches that are ready, and lists the others as
+  `waiting` with the first reason found. A command of its own, not an option
+  of `bump`: other arguments, another result, and it looks up no versions.
+  The rules (`_not_ready` in `api.py`):
+  - opened by `bot` (emforge.toml), and every commit has the bot as author and
+    committer: a fix pushed by hand is merged by hand. (GitHub finds the
+    account of a commit by its e-mail address, so this is no protection
+    against somebody with write access who forges it.) It is a setting, not
+    the account of the token, so a `--dry-run` with any login says the same.
+  - no draft, no conflict, the description does not start with
+    `PATCHES_TO_FIX`, only recipe folders are changed.
+  - no check of the newest commit failed or is running, and one succeeded per
+    wasm platform (the platform is in its name). A cancelled `macos` job
+    blocks only if a native recipe is changed.
+  - none of its packages is a key of the variant file, and no recipe outside
+    the pull request and its update group asks for a version (`specs` of an
+    output) that the version now has and the new one has not.
+  - what is installed to build and use it (`installed` in `graph.py`: direct
+    needs and what those need at runtime, not for tests) is not updated by
+    another open pull request of the bot, and is on the channel in the
+    version of the recipes here. Of two that need each other the older goes
+    first. Its checks are not run again after that (they saw the old
+    dependency): the publish run builds and tests it before the upload.
+  - of two for the same recipe only the newer one.
+  The commit that was looked at is the one merged (`--match-head-commit`).
 
 - `[port] prefixed = "<folder>"` in emforge.toml: a folder in the recipes
   repo with our fixed versions of old recipes that do not work unchanged,

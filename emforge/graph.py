@@ -56,6 +56,13 @@ def dependents(graph: nx.DiGraph, names: list[str]) -> set[str]:
     return set().union(*(nx.descendants(needs, name) for name in names))
 
 
+def installed(graph: nx.DiGraph, names) -> set[str]:
+    """What is installed to build and use `names`: what they need directly, and what that needs at runtime."""
+    direct = {a for a, _, kinds in graph.in_edges(names, data="kinds") if kinds != {"test"}}
+    runtime = nx.DiGraph((a, b) for a, b, kinds in graph.edges(data="kinds") if "run" in kinds)
+    return direct.union(*(nx.ancestors(runtime, name) for name in direct & set(runtime))) - set(names)
+
+
 def build_order(graph: nx.DiGraph, names=None, group=None) -> list:
     """`names` (default: all) sorted so that every package comes after what it needs.
 
