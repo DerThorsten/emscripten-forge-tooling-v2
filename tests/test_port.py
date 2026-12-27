@@ -72,6 +72,13 @@ def test_add_copies_into_a_nested_folder(repos):
     status, _ = emforge(new, "status")
     assert status == {"changed": [], "unknown": [], "up_to_date": 1, "unported": ["recipes/recipes_wasm/bar"]}
 
+    # an old recipe in `skip` is not wanted here: not listed as unported
+    config = new / "emforge.toml"
+    before = config.read_text()
+    config.write_text(before.replace("[port]\n", '[port]\nskip = ["recipes/recipes_wasm/bar"]\n'))
+    assert emforge(new, "status")[0]["unported"] == []
+    config.write_text(before)
+
     # ported from a commit the old repo does not have (another branch or fork): listed, not compared
     ported = json.loads((new / "ported.json").read_text())
     ported["recipes/recipes_wasm/group/foo"]["commit"] = "0" * 40
