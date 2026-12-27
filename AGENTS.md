@@ -278,6 +278,18 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   so the plan, `--missing`, the copies from the channel and the uploads all
   see the same builds. For experiments: `build <recipe folder> --platform
   emscripten-wasm32 --flavor emscripten-mt --variant python=3.14`.
+- `extra: test-with: [pyscipopt]` in a recipe: packages of other recipes that
+  are built and tested when this recipe changes. `build --since` builds them
+  after the changed recipes, against the packages just built; a failed one
+  fails the build and its entry names who lists it (`test_with`). Not with
+  `--upload` or `--missing`: a run that uploads (publish) builds what changed,
+  one that does not is a check. So neither an option nor a workflow is needed
+  for it. Their packages go to `output/test-with/`, a folder that `verify`,
+  `sizes`, `upload` and the next build do not read. Lists are not followed
+  further. A listed recipe is built in the variants of the job, by the job it
+  belongs to (`--platform`, `--flavor`): a native recipe may list a wasm one,
+  because the wasm jobs see changed native recipes too and build those that
+  the listed one needs; `--platform native` leaves wasm ones out.
 - `build` reports one entry per recipe build (`builds` in `--json`): status
   (built, failed, skipped, not run), seconds, the packages it wrote, and its
   log file `output/logs/<recipe folder>-<platform>.log`; a failed one also
@@ -394,8 +406,9 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   `build` treat all versions of a name together. `bump --pull-requests` names
   the branch after the package, so if two such recipes go to the same version
   only the first gets a pull request.
-- `lint` works on recipes, before a build; it has two rules
-  (`duplicate-package`, `noarch-in-wasm`).
+- `lint` works on recipes, before a build; it has three rules
+  (`duplicate-package`, `noarch-in-wasm`, `test-with`: every name is a package
+  of another recipe).
 - `verify` works on the built packages in the output folder, after the build
   and before the upload (`abi-pin`, `abi-flavor`, `abi-version`, `python-abi`,
   `python-build-string`): it reads each `.conda` with the standard library

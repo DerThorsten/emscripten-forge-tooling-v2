@@ -6,7 +6,8 @@ from .config import Config
 from .render import Output
 
 
-def lint(config: Config, outputs: list[Output]) -> list[dict]:
+def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> list[dict]:
+    """`all_platforms`: `outputs` are those of every platform, so a package that is not there does not exist."""
     problems = []
 
     def problem(rule, output, message):
@@ -34,6 +35,19 @@ def lint(config: Config, outputs: list[Output]) -> list[dict]:
                 f"{output.name} is noarch but lives in a wasm recipe folder; remove `noarch` from the recipe, "
                 "or add the name to `noarch_allowed` in emforge.toml if it works on every platform",
             )
+
+    # `extra: test-with` names packages of other recipes.
+    producers = defaultdict(set)
+    for output in outputs:
+        producers[output.name].add(output.recipe_dir)
+    for output in outputs:
+        names = output.extra.get("test-with") or []
+        unknown = [name for name in names if name not in producers]
+        own = [name for name in names if output.recipe_dir in producers.get(name, ())]
+        if unknown and all_platforms:
+            problem("test-with", output, f"`test-with` lists {', '.join(unknown)}, which no recipe produces; run `emforge list` to see all packages")
+        elif own:
+            problem("test-with", output, f"`test-with` lists {', '.join(own)}, which this recipe itself produces")
 
     unique = {(p["rule"], p["package"], p["recipe_dir"]): p for p in problems}
     return sorted(unique.values(), key=lambda p: (p["recipe_dir"], p["rule"], p["package"]))
