@@ -139,6 +139,9 @@ def build(
         recipe in the folder), e.g. recipes/recipes_wasm/numpy.
     since
         Also build every package whose recipe changed between this git ref and HEAD.
+        After those, unless --upload or --missing is given, the recipes of the
+        packages that a changed recipe lists in `extra: test-with`: only as a
+        test, their packages go to output/test-with.
     with_dependents
         Also build everything that needs the selected packages.
     platform

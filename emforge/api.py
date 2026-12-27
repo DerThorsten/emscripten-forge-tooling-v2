@@ -581,7 +581,11 @@ def build(
     not uploaded and its build counts as failed.
 
     `names`: package names, or folders with recipes. `since`: also every package whose recipe changed between this git ref and
-    HEAD. `with_dependents`: also everything that needs the selected packages.
+    HEAD, and without `upload` (or `missing`) after them the recipes of the
+    packages these list in `extra: test-with`, as a test of the change: such a
+    build names the recipes that list it in `test_with`, and its packages are
+    written to `test-with` in the output folder. The lists of those recipes
+    are not followed. `with_dependents`: also everything that needs the selected packages.
     `extra`: more arguments for rattler-build.
     `flavor`: build the wasm packages with this compiler only (`emscripten`,
     or `emscripten-mt` for threads). The builds for every platform and flavor
@@ -630,10 +634,19 @@ def build(
         borrowed |= {(o.recipe_dir, o.build_for) for o in outputs} - ours
     runner = Runner(dry_run)
     selected = set(_package_names(config, outputs, names))
-    if since:
-        selected |= set(_changed_names(config, runner, outputs, since))
+    changed = set(_changed_names(config, runner, outputs, since)) if since else set()
+    selected |= changed
     if with_dependents:
         selected |= graph_dependents(graph, list(selected))
+    # `extra: test-with` of the changed recipes: package -> the recipes that
+    # list it. (a name this job has no recipe for, e.g. a wasm one with
+    # `--platform native`, is for another job)
+    listed = {}
+    if not upload and not missing:
+        for output in [o for o in outputs if o.name in changed]:
+            for name in output.extra.get("test-with") or []:
+                if name in graph and name not in selected:
+                    listed.setdefault(name, set()).add(os.path.relpath(output.recipe_dir, config.root))
     absent = None
     if missing:
         candidates = [o for o in outputs if o.name in selected or not (names or since)]
@@ -643,7 +656,8 @@ def build(
     if borrowed:
         # (a name can have a borrowed native recipe and a wasm one of ours)
         lent = {o.name for o in outputs} - {o.name for o in outputs if (o.recipe_dir, o.build_for) not in borrowed}
-        selected -= lent - set().union(*(nx.ancestors(graph, name) for name in selected - lent))
+        listed = {name: by for name, by in listed.items() if name not in lent}
+        selected -= lent - set().union(*(nx.ancestors(graph, name) for name in (selected | set(listed)) - lent))
     ordered = build_order(graph, selected)
 
     # A recipe builds all its packages at once, once per platform: recipes are
@@ -654,21 +668,33 @@ def build(
     for output in outputs:
         dirs.setdefault(output.name, set()).add(output.recipe_dir)
     recipes_of = {name: tuple(sorted(found)) for name, found in dirs.items()}
-    recipes = []
-    for recipe_dirs in build_order(graph, selected, group=recipes_of):
-        for output in outputs:
-            key = (output.recipe_dir, output.build_for)
-            if output.recipe_dir in recipe_dirs and output.name in selected and key not in recipes:
-                recipes.append(key)
+
+    def recipe_builds(wanted):
+        keys = [
+            (output.recipe_dir, output.build_for)
+            for recipe_dirs in build_order(graph, wanted, group=recipes_of)
+            for output in outputs
+            if output.recipe_dir in recipe_dirs and output.name in wanted
+        ]
+        return list(dict.fromkeys(keys))
+
+    recipes = recipe_builds(selected)
+    # The builds for `test-with` come last. Their packages go to a folder of
+    # their own, where `verify`, `sizes` and `upload` do not see them.
+    tests = [key for key in recipe_builds(set(listed)) if key not in recipes]
     # After a failure (keep_going) nothing that needs a failed package is
     # built, for tests included. A failed wasm build only stops builds for
     # the same platform; a failed native one (None) stops all.
     builds, broken, stopped = [], {}, False
-    for recipe_dir, build_for in recipes:
+    for recipe_dir, build_for in recipes + tests:
+        is_test = (recipe_dir, build_for) in tests
         recipe_names = {o.name for o in outputs if o.recipe_dir == recipe_dir}
         mine = [o for o in outputs if (o.recipe_dir, o.build_for) == (recipe_dir, build_for)]
         folder = os.path.relpath(recipe_dir, config.root)
         entry = {"recipe": folder, "platform": build_for or "native", "where": f"{folder} ({build_for or 'native'})"}
+        if is_test:
+            entry["test_with"] = sorted(set().union(*(listed.get(name, ()) for name in recipe_names)))
+            entry["where"] += f", test-with of {', '.join(entry['test_with'])}"
         if absent is not None:
             entry["missing"] = sorted(f"{o.platform}/{_file_name(o)}" for o in mine if (o.platform, _file_name(o)) in absent)
             if not entry["missing"]:  # this platform has all of it
@@ -683,11 +709,18 @@ def build(
         if recipe_names & (broken.get(None, set()) | broken.get(stops, set())):
             entry["status"] = "skipped"  # needs a failed package
             continue
-        _fetch_built_variants(config, runner, mine)
+        if is_test:
+            # (without an index, because nothing was built, the output folder is no channel)
+            is_channel = dry_run or (config.output_dir / "noarch" / "repodata.json").exists()
+            channels = [str(config.output_dir)] * is_channel + config.channels
+            build_config = replace(config, output_dir=config.output_dir / "test-with", channels=channels)
+        else:
+            build_config = config
+            _fetch_built_variants(config, runner, mine)
         log = config.output_dir / "logs" / f"{folder.replace(os.sep, '_')}-{build_for or 'native'}.log"
         start = time.time()
         try:
-            runner.run(render_command(config, recipe_dir, build_for, only) + list(extra), log=log)
+            runner.run(render_command(build_config, recipe_dir, build_for, only) + list(extra), log=log)
             entry["status"] = "would build" if dry_run else "built"
         except Error as error:
             print(error, file=sys.stderr)
@@ -700,7 +733,7 @@ def build(
             stopped = not keep_going
             needs = set().union(recipe_names, *(nx.descendants(graph, name) for name in recipe_names))
             broken.setdefault(stops, set()).update(needs)
-        files = [config.output_dir / o.platform / _file_name(o) for o in mine]
+        files = [build_config.output_dir / o.platform / _file_name(o) for o in mine]
         if not dry_run:
             entry["seconds"] = round(time.time() - start)
             entry["log"] = str(log)
@@ -733,7 +766,7 @@ def build(
 def lint(platform: str | None = None, *, config=CONFIG) -> list[dict]:
     """The recipes that break a repo rule; empty if all is well."""
     config, outputs, _ = _load(config, platform)
-    problems = lint_rules(config, outputs)
+    problems = lint_rules(config, outputs, all_platforms=platform is None)
     return [p | {"recipe_dir": os.path.relpath(p["recipe_dir"], config.root)} for p in problems]
 
 

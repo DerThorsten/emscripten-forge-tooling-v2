@@ -173,6 +173,84 @@ def test_build_since(repo):
     assert result["packages"] == ["liba"]
 
 
+def test_build_test_with(repo, tmp_path, monkeypatch):
+    """A pull request check also builds what a changed recipe lists in `extra: test-with`."""
+    recipes = repo / "recipes"
+
+    def add(folder, name, *listed, text=""):
+        (recipes / folder).mkdir()
+        extra = f"extra: {{test-with: [{', '.join(listed)}]}}\n" if listed else ""
+        (recipes / folder / "recipe.yaml").write_text(f"package: {{name: {name}, version: '1'}}\n{text}{extra}")
+
+    # (libb fails for wasm32 with the fake rattler-build)
+    add("recipes_native/ntool", "ntool", "user", "libb")
+    add("recipes_wasm/user", "user", "pkgc", text="requirements: {build: [ntool]}\n")
+    # `wlib` lists a noarch recipe, which only wasm32 builds
+    add("recipes_wasm/pure", "pure", text="build: {noarch: generic, skip: [host_platform == 'emscripten-wasm64']}\n")
+    add("recipes_wasm/wlib", "wlib", "pure", "user")
+    git(repo, "init", "-q")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "first")
+
+    def commit(*folders):
+        for folder in folders:
+            (recipes / folder / "build.sh").write_text("echo changed\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "change")
+
+    def plan(*args):
+        result = emforge(repo, "build", "--since", "HEAD~1", *args, "--dry-run")
+        return [(Path(b["recipe"]).name, b["platform"], [Path(r).name for r in b.get("test_with", [])]) for b in result["builds"]], result
+
+    commit("recipes_native/ntool")
+    libb = "folder-name-is-not-the-package-name"
+    # a native recipe lists wasm ones: the jobs of the wasm platforms build them;
+    # what `user` lists itself (pkgc) is not built
+    for platform in ("emscripten-wasm32", "emscripten-wasm64"):
+        builds, result = plan("--platform", platform)
+        assert builds == [("ntool", "native", []), (libb, platform, ["ntool"]), ("user", platform, ["ntool"])]
+        assert result["packages"] == ["ntool"]
+        # into a folder of their own, with what was just built as the first channel
+        output = str(repo / "output")
+        assert [c[c.index("--output-dir") + 1] for c in result["commands"]] == [output, f"{output}/test-with", f"{output}/test-with"]
+        assert [c[c.index("--channel") + 1] == output for c in result["commands"]] == [False, True, True]
+    assert plan("--platform", "native")[0] == [("ntool", "native", [])]
+    # (these recipes use no compiler: the job without threads builds them)
+    assert len(plan("--platform", "emscripten-wasm32", "--flavor", "emscripten")[0]) == 3
+    assert plan("--platform", "emscripten-wasm32", "--flavor", "emscripten-mt")[0] == []
+    # not in the publish run, nor for a package that is only named
+    builds, result = plan("--platform", "emscripten-wasm32", "--upload", "all")
+    assert builds == [("ntool", "native", [])] and len(result["builds"][0]["uploaded"]) == 1
+    assert len(emforge(repo, "build", "ntool", "--dry-run")["builds"]) == 1
+
+    # a failed one fails the build, and is named with the recipe that lists it
+    with monkeypatch.context() as patch:
+        fake_rattler_build(tmp_path, patch)
+        cmd = ["emforge", "build", "--since", "HEAD~1", "--platform", "emscripten-wasm32", "--keep-going", "--json"]
+        run = subprocess.run([*cmd, "--config", str(repo / "emforge.toml")], capture_output=True, text=True)
+    assert run.returncode == 1
+    result = json.loads(run.stdout)
+    assert [b["status"] for b in result["builds"]] == ["built", "failed", "built"]
+    (failed,) = result["failed"]
+    assert failed.endswith(f"{libb} (emscripten-wasm32), test-with of recipes/recipes_native/ntool")
+
+    # a listed recipe that changed too is built as any changed one
+    commit("recipes_wasm/wlib", "recipes_wasm/user")
+    assert plan("--platform", "emscripten-wasm32")[0] == [
+        ("user", "emscripten-wasm32", []), ("wlib", "emscripten-wasm32", []),
+        ("pkgc", "emscripten-wasm32", ["user"]), ("pure", "emscripten-wasm32", ["wlib"]),
+    ]
+    assert "pure" not in [name for name, *_ in plan("--platform", "emscripten-wasm64")[0]]
+
+    # their packages are not seen by the commands that read the output folder
+    package = repo / "output" / "test-with" / "emscripten-wasm32" / "user-1-h1234567_0.conda"
+    package.parent.mkdir(parents=True)
+    package.write_text("not a package: reading it would fail")
+    assert emforge(repo, "sizes")["packages"] == []
+    assert emforge(repo, "verify") == []
+    assert emforge(repo, "upload", "--dry-run")["packages"] == []
+
+
 def test_lint(repo):
     assert emforge(repo, "lint") == []
 
@@ -185,6 +263,8 @@ def test_lint(repo):
     add("recipes/recipes_wasm/other/liba-again", "package: {name: liba, version: '1.0'}\n")
     # the same name in another version is fine (python 3.14 next to python 3.15)
     add("recipes/recipes_wasm/other/liba2", "package: {name: liba, version: '2.0'}\n")
+    listing = "package: {{name: {0}, version: '1'}}\nextra: {{test-with: [{1}]}}\n"
+    add("recipes/recipes_native/good", listing.format("good", "liba, pkgc"))  # (a native one may list wasm ones)
     config = repo / "emforge.toml"
     config.write_text('noarch_allowed = ["portable"]\n' + config.read_text())
 
@@ -197,6 +277,15 @@ def test_lint(repo):
         ("duplicate-package", "liba", "liba"),
         ("duplicate-package", "liba", "liba-again"),
     }
+
+    add("recipes/recipes_native/typo", listing.format("typo", "liba, nope, nada"))
+    add("recipes/recipes_wasm/itself", listing.format("itself", "itself"))
+    result = subprocess.run(["emforge", "lint", "--json", "--config", str(config)], capture_output=True, text=True)
+    found = {p["package"]: p["message"] for p in json.loads(result.stdout) if p["rule"] == "test-with"}
+    assert set(found) == {"typo", "itself"} and "lists nope, nada, which no recipe" in found["typo"]
+    # one platform does not know the packages of the others
+    result = subprocess.run(["emforge", "lint", "--json", "--platform", "native", "--config", str(config)], capture_output=True, text=True)
+    assert json.loads(result.stdout) == []
 
 
 def test_upload_dry_run(repo):
