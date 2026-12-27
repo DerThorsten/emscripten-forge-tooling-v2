@@ -27,6 +27,7 @@ class Output:
     build_for: str | None  # target platform to build the recipe with; None means native
     recipe_dir: Path
     requirements: dict[str, list[str]]  # kind -> package names
+    specs: list[str] = field(default_factory=list)  # the requirements of any kind that ask for a version, e.g. "r-base ==4.5.3"
     variant: dict[str, str] = field(default_factory=dict)  # the variant values it is built with, e.g. python -> 3.14.* *_cp314
 
     sources: list[dict] = field(default_factory=list)  # the downloaded sources: url, urls (with all mirrors), sha256
@@ -49,18 +50,19 @@ def _names(items) -> list[str]:
     return names
 
 
-def _requirements(recipe: dict) -> dict[str, list[str]]:
+def _requirements(recipe: dict) -> dict[str, list]:
+    """The requirements of each kind, as in the rendered recipe."""
     reqs = {kind: [] for kind in KINDS}
     # What a staging output needs is needed by every output inheriting from it.
     sections = [recipe.get("requirements", {})]
     sections += [cache.get("requirements", {}) for cache in recipe.get("staging_caches", [])]
     for section in sections:
         for kind in ("build", "host", "run"):
-            reqs[kind] += _names(section.get(kind))
+            reqs[kind] += section.get(kind) or []
     for test in recipe.get("tests", []):
-        for names in (test.get("requirements") or {}).values():
-            reqs["test"] += _names(names)
-    return {kind: sorted(set(names)) for kind, names in reqs.items()}
+        for items in (test.get("requirements") or {}).values():
+            reqs["test"] += items or []
+    return reqs
 
 
 def _all_sources(recipe: dict) -> list[dict]:
@@ -106,6 +108,8 @@ def render_recipe(config: Config, recipe_dir: Path, platform: str | None) -> lis
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip())
+    outputs = json.loads(result.stdout)
+    requirements = [_requirements(o["recipe"]) for o in outputs]
     return [
         Output(
             name=o["recipe"]["package"]["name"],
@@ -114,14 +118,15 @@ def render_recipe(config: Config, recipe_dir: Path, platform: str | None) -> lis
             platform=o["build_configuration"]["target_platform"],
             build_for=platform,
             recipe_dir=recipe_dir,
-            requirements=_requirements(o["recipe"]),
+            requirements={kind: sorted(set(_names(items))) for kind, items in reqs.items()},
+            specs=sorted({i for items in reqs.values() for i in items if isinstance(i, str) and " " in i}),
             variant={key: str(value) for key, value in o["build_configuration"]["variant"].items()},
             sources=_sources(o["recipe"]),
             all_sources=_all_sources(o["recipe"]),
             extra=o["recipe"].get("extra") or {},
             tests=len(o["recipe"].get("tests") or []),
         )
-        for o in json.loads(result.stdout)
+        for o, reqs in zip(outputs, requirements)
     ]
 
 

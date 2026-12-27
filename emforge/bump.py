@@ -195,12 +195,12 @@ def _with_version(text: str, version: str) -> str:
     return text[: line.start(2)] + version + text[line.end(2) :]
 
 
-def _render(config: Config, first: Output, text: str) -> Output:
-    """What `first` would be if its recipe.yaml were `text` (rendered in a copy)."""
+def render_text(config: Config, first: Output, text: str) -> list[Output]:
+    """The outputs of the recipe of `first` if its recipe.yaml were `text` (rendered in a copy)."""
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(shutil.copytree(first.recipe_dir, Path(folder) / first.recipe_dir.name))
         (copy / "recipe.yaml").write_text(text)
-        return render_recipe(config, copy, first.build_for)[0]
+        return render_recipe(config, copy, first.build_for)
 
 
 def _probe_source(config: Config, first: Output, text: str, current: str, allow: str) -> list[str] | str:
@@ -208,7 +208,7 @@ def _probe_source(config: Config, first: Output, text: str, current: str, allow:
     url = first.sources[0]["url"]
 
     def url_of(version):
-        return _render(config, first, _with_version(text, version)).sources[0]["url"]
+        return render_text(config, first, _with_version(text, version))[0].sources[0]["url"]
 
     nonsense = url_of(str(_key(current)[0] + 7000) + current[len(current.split(".")[0]) :])
     if nonsense == url:
@@ -376,11 +376,11 @@ def updated_text(config: Config, outputs: list[Output], version: str) -> tuple[s
     # made from it) and download what changed.
     text = _with_version((first.recipe_dir / "recipe.yaml").read_text(), version)
     try:
-        output = _render(config, first, text)
+        output = render_text(config, first, text)[0]
         renamed = _rename_sdist(text, output.sources[0]["url"], version) if output.sources else text
         if renamed != text:
             text = renamed
-            output = _render(config, first, text)
+            output = render_text(config, first, text)[0]
     except RuntimeError as error:
         raise CannotUpdate(f"the recipe does not render with version {version}: {error}")
     except (OSError, ValueError) as error:

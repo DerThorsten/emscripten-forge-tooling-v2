@@ -250,6 +250,34 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
         raise SystemExit(1)
 
 
+@app.command(name="merge-bumps")
+def merge_bumps(*, limit: int = 10, common: Common = Common()):
+    """Merge the version updates of the bot (`bump --pull-requests`) that are green.
+
+    Looks at the open pull requests from a branch bump/..., oldest first. One
+    is merged (by rebase) if the account `bot` in emforge.toml opened it and
+    made all its commits; it is no draft and has no conflict; its checks
+    succeeded, with one for each wasm platform; its description names no
+    patches to fix; it changes only recipes; no package is pinned in the
+    variant file or by another recipe that does not allow the new version;
+    and what it needs is on the channel and not updated by another open one.
+    All others are listed with the reason. Make a pull request a draft to
+    keep it from being merged. Needs `gh` and the default branch checked out
+    without changes. Exits with code 1 if GitHub refused a merge.
+
+    Parameters
+    ----------
+    limit
+        Merge at most this many.
+    """
+    result = api.merge_bumps(limit=limit, config=common.config, dry_run=common.dry_run)
+    lines = [f"{'would merge' if common.dry_run else 'merged'}: #{p['number']} {p['title']}" for p in result["merged"]]
+    lines += [f"{'failed' if 'failed' in p else 'waiting'}: #{p['number']} {p['title']} ({p['reason']})" for p in result["waiting"]]
+    _emit(common, result, lines or ["no open version updates"])
+    if any("failed" in p for p in result["waiting"]):
+        raise SystemExit(1)
+
+
 @app.command
 def lint(*, platform: str | None = None, common: Common = Common()):
     """Check all recipes against the repo rules; exits with code 1 if a rule is broken."""
