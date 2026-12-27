@@ -62,7 +62,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`, `merge-bumps`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`, `merge-bumps`,
 `port add`, `port status`, `port update`, `port try`.
 
 - `port add` (so also `port try`) applies the ad-hoc fixes in `FIXES` of
@@ -293,8 +293,9 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
 - `build` reports one entry per recipe build (`builds` in `--json`): status
   (built, failed, skipped, not run), seconds, the packages it wrote, and its
   log file `output/logs/<recipe folder>-<platform>.log`; a failed one also
-  has the last 50 lines of the log (`log_tail`). The log is still shown, on
-  stderr.
+  has the last 50 lines of the log (`log_tail`). It names the `flavor` if one
+  was given, a native one the `machine` (Linux, Darwin), so that `report` can tell
+  jobs apart. The log is still shown, on stderr.
 - `build --upload <platform folder or all>` checks (as `verify` does) and
   uploads the packages of each recipe as soon as it is built, so a long or
   failing build later in the run does not hold them back. A package with a
@@ -316,10 +317,24 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   one build per package name (its variants differ little), in Markdown folded
   and only if the comment stays short enough.
   `--from-json a.json b.json` merges results of several
-  machines. `--markdown` is what the recipes repo posts as a comment on a pull
-  request (posting it is done there, with `gh`, by a workflow with write
-  access). The JSON then comes from the pull request's own code, so it is
-  untrusted: every text in the Markdown goes through `_code` in `sizes.py`.
+  machines. `--markdown` prints tables. The JSON may come from a pull request's
+  own code (see `report`), so it is untrusted: every text in the Markdown
+  goes through `_code` in `sizes.py`.
+- `report a.json b.json` merges results of `build --json` and `sizes --json`
+  of several jobs and prints one Markdown text: failed builds with the end of
+  the log (one per recipe, it mostly fails everywhere for one reason), builds that were not run, warnings, build times, and the tables
+  of `sizes`. The recipes repo posts it as a comment on a pull request
+  (posting is done there, with `gh`, by a workflow with write access), so it
+  must stay short: every list has a limit in `report.py`. The texts are
+  untrusted: they go through `_code` or, for logs, `_log`. With `--json` the
+  merged data, which it can read again. The warnings (same message for
+  several variants: one entry) are information, nothing fails because of
+  them: `not-compiled` (the package has the ABI pin of a compiler but no
+  compiled file: an extension that was silently left out), `compiled-lost`
+  (fewer compiled files than the build it replaces), `depends` (a dependency
+  new, gone or changed, compared with the channel's index; not the changed pin
+  on a package built with it), `size` (.conda file more than 20 % and 100 KB
+  larger or smaller).
 - `upload` asks the channel for each file first and uploads only what is
   not there; it reports both lists (`packages`, `existing`).
 - `prune` deletes package files from the output folder when our channel has
@@ -387,6 +402,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
 - `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/verify.py`: rules checked on built packages.
 - `emforge/sizes.py`: extracted size of a package, and the tables of `sizes`.
+- `emforge/report.py`: the warnings and the Markdown of `report`.
 - `emforge/prefix.py`: deletes a package file from the prefix.dev channel, with
   an API key or the trusted-publishing identity of the GitHub workflow.
 - `emforge/github.py`: pull requests, with `git` and the `gh` command. This and

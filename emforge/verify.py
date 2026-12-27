@@ -22,6 +22,7 @@ def read_package(path: Path) -> dict:
     return found["info/index.json"] | {"files": [p["_path"] for p in found["info/paths.json"]["paths"]]}
 
 
+COMPILED = (".so", ".a", ".o", ".wasm")  # endings of compiled files
 ABI_PIN = re.compile(r"emscripten-abi ==(\S+) (nothreads|pthreads)_\*")
 
 
@@ -50,7 +51,7 @@ def verify(packages: dict[str, dict]) -> list[dict]:
             continue
 
         # Compiled code only works with one emscripten ABI and one flavor.
-        compiled = [f for f in files if f.endswith((".so", ".a", ".o", ".wasm"))]
+        compiled = [f for f in files if f.endswith(COMPILED)]
         if abi_pin and not ABI_PIN.fullmatch(abi_pin):
             problem("abi-pin", file, f"`{abi_pin}` is not `emscripten-abi ==<abi> <nothreads|pthreads>_*`; never pin it by hand")
         elif abi_pin and not wasm:

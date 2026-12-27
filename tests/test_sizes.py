@@ -89,12 +89,14 @@ def test_sizes(repo, tmp_path):
     assert packages["foo"] == {
         "platform": WASM, "name": "foo", "version": "1.1", "build": "py314h4444444_0", "flavor": "nothreads",
         "size": (output / "foo-1.1-py314h4444444_0.conda").stat().st_size, "extracted": 3000, "new": False,
-        "largest": [["bin/foo", 2999], ["bin/bar", 1]], "endings": {"": 3000},
-        "old": {"version": "1.0", "build": "py314h1111111_1", "size": records[1]["size"], "extracted": 2000},
+        "largest": [["bin/foo", 2999], ["bin/bar", 1]], "endings": {"": 3000}, "compiled": 0, "depends": ["emscripten-abi ==7.0.5 nothreads_*"],
+        "old": {"version": "1.0", "build": "py314h1111111_1", "size": records[1]["size"], "extracted": 2000,
+                "compiled": 0, "depends": ["emscripten-abi ==7.0.5 nothreads_*"]},
     }
     assert packages["brandnew"]["new"] and packages["brandnew"]["old"] is None
     assert packages["same-name"]["old"]["extracted"] == 1000
-    assert packages["large"]["old"] == {"version": "1.0", "build": "h1111111_0", "size": 400_000_000, "extracted": None}
+    assert packages["large"]["old"] == {
+        "version": "1.0", "build": "h1111111_0", "size": 400_000_000, "extracted": None, "compiled": None, "depends": []}
     # nothing is downloaded
     assert json.loads(run(repo, "--json", "--dry-run"))["packages"][1]["old"]["extracted"] is None
 
@@ -122,7 +124,8 @@ def test_unreadable_index_and_download(repo, tmp_path):
     write_index(index.parent, [old])
     (index.parent / "foo-0.9-h1111111_0.conda").unlink()
     result = json.loads(run(repo, "--json"))
-    assert result["packages"][0]["old"] == {"version": "0.9", "build": "h1111111_0", "size": old["size"], "extracted": None}
+    assert result["packages"][0]["old"] == {
+        "version": "0.9", "build": "h1111111_0", "size": old["size"], "extracted": None, "compiled": None, "depends": []}
     assert "cannot be downloaded" in result["notes"][0]
 
 
