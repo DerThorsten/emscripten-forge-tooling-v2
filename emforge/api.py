@@ -31,8 +31,8 @@ from .graph import dependents as graph_dependents
 from .lint import lint as lint_rules
 from .render import FLAVORS, Output, render_all, render_command, render_recipe
 from .runner import Runner, open_url
+from .report import warnings as package_warnings
 from .sizes import contents as package_contents
-from .sizes import extracted_size
 from .verify import ABI_PIN, read_package
 from .verify import verify as verify_rules
 
@@ -692,6 +692,11 @@ def build(
         mine = [o for o in outputs if (o.recipe_dir, o.build_for) == (recipe_dir, build_for)]
         folder = os.path.relpath(recipe_dir, config.root)
         entry = {"recipe": folder, "platform": build_for or "native", "where": f"{folder} ({build_for or 'native'})"}
+        # (which job it was, for `report`)
+        if not build_for:
+            entry["machine"] = os.uname().sysname
+        elif flavor:
+            entry["flavor"] = flavor
         if is_test:
             entry["test_with"] = sorted(set().union(*(listed.get(name, ()) for name in recipe_names)))
             entry["where"] += f", test-with of {', '.join(entry['test_with'])}"
@@ -1325,6 +1330,13 @@ def _replaced(package: dict, records: list[dict]) -> dict | None:
     )
 
 
+def _merge_sizes(results: list[dict]) -> dict:
+    """Several results of `sizes` as one; a package that is in several is taken once."""
+    packages, existing, notes = ([entry for result in results for entry in result[key]] for key in ("packages", "existing", "notes"))
+    by_file = {(p["platform"], p["name"], p["build"], p["version"]): p for p in reversed(packages)}
+    return {"packages": [by_file[key] for key in sorted(by_file)], "existing": sorted(set(existing)), "notes": list(dict.fromkeys(notes))}
+
+
 def sizes(*subdirs: str, max_download: int = 300, from_json: list[Path] = [], config=CONFIG, dry_run: bool = False) -> dict:
     """The sizes of the built packages, and of the builds on our channel they replace.
 
@@ -1333,7 +1345,8 @@ def sizes(*subdirs: str, max_download: int = 300, from_json: list[Path] = [], co
     (compilers, testers; also the noarch ones): `size` is that of the .conda file,
     `extracted` the sum of the files it installs (without the package's
     metadata), `largest` its 10 largest files as (path, size) and `endings`
-    the summed size per file ending. `old` is the newest build of the same variant on the channel
+    the summed size per file ending, `compiled` the number of compiled files,
+    `depends` its dependencies. `old` is the newest build of the same variant on the channel
     (same name, build string tag as in `prune_channel` and ABI flavor), also
     one with the same file name but another content; None if there is none
     (`new`) or the channel's index cannot be read (see `notes`). To
@@ -1344,18 +1357,9 @@ def sizes(*subdirs: str, max_download: int = 300, from_json: list[Path] = [], co
     `from_json`: read nothing else, merge these results of this function
     (files); a package that is in several is taken once.
     """
-    result = {"packages": [], "existing": [], "notes": []}
     if from_json:
-        for file in from_json:
-            content = json.loads(Path(file).read_text())
-            for key in result:
-                result[key] += content[key]
-        packages = {(p["platform"], p["name"], p["build"], p["version"]): p for p in reversed(result["packages"])}
-        return {
-            "packages": [packages[key] for key in sorted(packages)],
-            "existing": sorted(set(result["existing"])),
-            "notes": list(dict.fromkeys(result["notes"])),
-        }
+        return _merge_sizes([json.loads(Path(file).read_text()) for file in from_json])
+    result = {"packages": [], "existing": [], "notes": []}
     config = config_module.load(Path(config))
     runner = Runner(dry_run)
     indexes = {}
@@ -1379,21 +1383,40 @@ def sizes(*subdirs: str, max_download: int = 300, from_json: list[Path] = [], co
         package = read_package(file)
         old = _replaced(package, list(index.values())) if index else None
         entry = {"platform": subdir, **{key: package[key] for key in ("name", "version", "build")}, "flavor": _flavor(package)}
-        entry |= {"size": file.stat().st_size, **package_contents(file), "new": index is not None and not old, "old": None}
+        entry |= {"depends": package.get("depends", []), "size": file.stat().st_size, **package_contents(file)}
+        entry |= {"new": index is not None and not old, "old": None}
         if old:
-            entry["old"] = {key: old[key] for key in ("version", "build", "size")} | {"extracted": None}
+            entry["old"] = {key: old[key] for key in ("version", "build", "size")}
+            entry["old"] |= {"depends": old.get("depends", []), "extracted": None, "compiled": None}
             if old["size"] <= max_download * 1e6:
                 name = f"{old['name']}-{old['version']}-{old['build']}.conda"
                 with tempfile.TemporaryDirectory() as folder:
                     try:
                         runner.download(f"{config.channels[0]}/{subdir}/{name}", Path(folder) / name)
                         if not dry_run:
-                            entry["old"]["extracted"] = extracted_size(Path(folder) / name)
+                            found = package_contents(Path(folder) / name)
+                            entry["old"] |= {key: found[key] for key in ("extracted", "compiled")}
                     except (OSError, HTTPException, BadZipFile) as error:
                         result["notes"].append(f"{subdir}/{name}: not measured, cannot be downloaded ({error})")
         result["packages"].append(entry)
     result["packages"].sort(key=lambda p: (p["platform"], p["name"], p["build"]))
     return result
+
+
+def report(*files: str) -> dict:
+    """One report on the builds of several jobs.
+
+    `files`: results of `build` and `sizes` (and of this function) as JSON.
+    The result has the `builds` of all, `packages`, `existing` and `notes` as
+    `sizes` merges them, and `warnings`: what to look at in the packages, each
+    with its `rule` (not-compiled, compiled-lost, depends, size), a `message`
+    and the package files (`builds`) it is about. Reads nothing but the files.
+    """
+    contents = [json.loads(Path(file).read_text()) for file in files]
+    # (`packages` of a build result is a list of names, that of `sizes` is the one meant)
+    result = _merge_sizes([content for content in contents if "existing" in content])
+    result["builds"] = [entry for content in contents for entry in content.get("builds", [])]
+    return result | {"warnings": package_warnings(result["packages"])}
 
 
 def prune_channel(*subdirs: str, names: list[str] | None = None, config=CONFIG, dry_run: bool = False) -> dict:

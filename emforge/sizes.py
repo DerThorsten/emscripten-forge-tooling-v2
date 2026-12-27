@@ -6,6 +6,8 @@ import zipfile
 from itertools import groupby
 from pathlib import Path
 
+from .verify import COMPILED
+
 MAX_MARKDOWN = 60_000  # characters; a GitHub comment may have 65536
 LARGEST = 10  # files and file endings shown per package
 
@@ -15,7 +17,7 @@ def contents(path: Path) -> dict:
 
     `extracted`: the sum of their sizes; `largest`: the 10 largest as (path,
     size); `endings`: the summed size per file ending (`.wasm`; "" if the
-    name has none), largest first. Not counted: the package's metadata (the
+    name has none), largest first; `compiled`: the number of compiled files. Not counted: the package's metadata (the
     `info-` archive) and links.
     """
     with zipfile.ZipFile(path) as archive:
@@ -31,17 +33,15 @@ def contents(path: Path) -> dict:
         "extracted": sum(size for _, size in files),
         "largest": [list(f) for f in sorted(files, key=by_size)[:LARGEST]],
         "endings": dict(sorted(endings.items(), key=by_size)),
+        "compiled": sum(name.endswith(COMPILED) for name, _ in files),
     }
 
 
-def extracted_size(path: Path) -> int:
-    return contents(path)["extracted"]
-
-
-def _code(text) -> str:
+def _code(text, more: str = "") -> str:
     """`text` as Markdown code. It may come from an untrusted pull request (`--from-json`):
-    nothing in it can end the code or the table cell, so it is no link, mention or HTML."""
-    return "`" + re.sub(r"[^A-Za-z0-9 _.,:;+!=/()'-]", "?", str(text))[:300] + "`"
+    nothing in it can end the code or the table cell, so it is no link, mention or HTML.
+    `more`: other characters to keep, for text that is in no table or HTML line."""
+    return "`" + re.sub(rf"[^A-Za-z0-9 _.,:;+!=/()'\-{re.escape(more)}]", "?", str(text))[:300] + "`"
 
 
 def _human(size: int | None) -> str:
@@ -98,8 +98,10 @@ def _contents(packages: list[dict], markdown: bool) -> list[str]:
     return lines
 
 
-def table(result: dict, markdown: bool = False) -> list[str]:
-    """The lines of a table per platform folder, the notes, the contents of each package and the totals."""
+def table(result: dict, markdown: bool = False, limit: int = MAX_MARKDOWN) -> list[str]:
+    """The lines of a table per platform folder, the notes, the contents of each package and the totals.
+
+    Markdown of more than `limit` characters is shortened."""
     text = _code if markdown else str
     lines = []
     for platform, group in groupby(result["packages"], lambda p: p["platform"]):
@@ -112,9 +114,9 @@ def table(result: dict, markdown: bool = False) -> list[str]:
             lines += [platform, *("  " + "  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in rows)]
     for note in result["notes"]:
         lines += [text(note), ""] if markdown else [note]
-    if markdown and sum(len(line) + 1 for line in lines) > MAX_MARKDOWN:
+    if markdown and sum(len(line) + 1 for line in lines) > limit:
         lines = ["Too many packages for a table here.", ""]
     details = _contents(result["packages"], markdown)
-    if not markdown or sum(len(line) + 1 for line in lines + details) <= MAX_MARKDOWN:
+    if not markdown or sum(len(line) + 1 for line in lines + details) <= limit:
         lines += details
     return lines + [_total(result["packages"]) if result["packages"] else "No packages were built."]

@@ -13,6 +13,7 @@ from typing import Annotated
 from cyclopts import App, Parameter
 
 from . import Error, api
+from .report import markdown as report_markdown
 from .sizes import table
 
 app = App(name="emforge", help="Tooling for emscripten-forge. Run it inside a recipes repo.")
@@ -615,6 +616,24 @@ def sizes(
     """
     result = api.sizes(*subdirs, max_download=max_download, from_json=from_json, config=common.config, dry_run=common.dry_run)
     _emit(common, result, table(result, markdown))
+
+
+@app.command
+def report(*files: str, common: Common = Common()):
+    """Print a report on builds as Markdown, e.g. for a comment on a pull request.
+
+    What failed (with the end of its log), what to look at in the packages
+    (no or fewer compiled files, changed dependencies, a much larger or
+    smaller file), build times and package sizes.
+
+    Parameters
+    ----------
+    files
+        Results of `emforge build --json` and `emforge sizes --json`, of any
+        number of jobs, or of `emforge report --json`.
+    """
+    result = api.report(*files)
+    _emit(common, result, report_markdown(result))
 
 
 @app.command
