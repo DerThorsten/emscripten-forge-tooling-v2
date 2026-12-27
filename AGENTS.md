@@ -227,6 +227,26 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   platform still builds it (as the first platform does) when a selected
   package needs it, so both platforms of one change work alone; it does not
   upload it, the first platform's build does.
+- `build --flavor emscripten` (no threads) or `emscripten-mt` (threads) sets
+  `c_compiler` and `cxx_compiler` for the wasm recipes; native ones keep gcc
+  or clang. It is for CI: one job per platform and flavor plus one with
+  `--platform native`, at the same time. Each package file belongs to one
+  job: native ones to the native job; others to the first job that makes the
+  file (platforms as in `emforge.toml`, `emscripten` before `emscripten-mt`),
+  so a package without a compiler goes with `emscripten`. A job builds a
+  recipe that belongs to others only if a selected package needs it, and
+  never uploads another job's file (also not one of a recipe it builds, such
+  as the noarch `jax` next to the `jaxlib` of each flavor). A job has only its
+  own flavor of what it built (what it copies from the channel is limited the
+  same way), and that hides the other one on the channel: a test of a package
+  that is built in both jobs must not name a flavor, then it runs with the one
+  just built.
+- `build --variant python=3.14` (repeatable) uses only this value of a key of
+  the variant file for the wasm recipes; the beginning of the value is enough.
+  `--flavor` is the same for the two compiler keys. Both are render arguments,
+  so the plan, `--missing`, the copies from the channel and the uploads all
+  see the same builds. For experiments: `build <recipe folder> --platform
+  emscripten-wasm32 --flavor emscripten-mt --variant python=3.14`.
 - `build` reports one entry per recipe build (`builds` in `--json`): status
   (built, failed, skipped, not run), seconds, the packages it wrote, and its
   log file `output/logs/<recipe folder>-<platform>.log`; a failed one also

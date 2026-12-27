@@ -121,6 +121,8 @@ def build(
     since: str | None = None,
     with_dependents: bool = False,
     platform: str | None = None,
+    flavor: str | None = None,
+    variant: list[str] = [],
     missing: bool = False,
     keep_going: bool = False,
     extra: Annotated[list[str], Parameter(name="--extra", allow_leading_hyphen=True)] = [],
@@ -143,6 +145,17 @@ def build(
         Build the wasm packages for this platform only, e.g. emscripten-wasm32
         (default: wasm32 and wasm64). `native`: build no wasm packages, only
         the native ones (compilers and tools).
+    flavor
+        Build the wasm packages without threads (emscripten) or with threads
+        (emscripten-mt) only (default: both). For CI jobs that share the work,
+        one per platform and flavor and one with --platform native: a package
+        without a flavor, noarch or native, belongs to one of them; the others
+        build it only if they need it and do not upload it.
+    variant
+        Build the wasm packages with this value of a key of the variant file
+        only, e.g. python=3.14 or r_base=4.5; repeat for several keys. To try
+        one build: --platform emscripten-wasm32 --flavor emscripten-mt
+        --variant python=3.14.
     missing
         Only build the recipes with a package that is not on the channel (what
         `emforge status` lists as missing): of NAMES, or of all recipes.
@@ -170,6 +183,8 @@ def build(
         since=since,
         with_dependents=with_dependents,
         platform=platform,
+        flavor=flavor,
+        variant=variant,
         missing=missing,
         keep_going=keep_going,
         extra=extra,

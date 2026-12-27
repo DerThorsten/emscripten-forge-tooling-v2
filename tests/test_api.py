@@ -83,6 +83,102 @@ def test_build_takes_a_noarch_recipe_of_the_other_platform(config, tmp_path):
     assert builds("user", "pure", platform="emscripten-wasm32") == [("pure", "emscripten-wasm32", True), ("user", "emscripten-wasm32", True)]
 
 
+def test_build_flavor(config, tmp_path):
+    """The jobs of a CI run (platform x flavor, and native) upload every package once."""
+    channel = tmp_path / "channel"
+    config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", channel.as_uri()))
+    (config.parent / "variant.yaml").write_text(
+        "c_compiler:\n- if: emscripten\n  then: [emscripten, emscripten-mt]\n  else: [gcc]\n"
+        "cxx_compiler:\n- if: emscripten\n  then: [emscripten, emscripten-mt]\n  else: [gxx]\n"
+        "zip_keys:\n- [c_compiler, cxx_compiler]\n"
+        "python:\n- 3.14.* *_cp314\n- 3.15.* *_cp315\n"
+    )
+    config.write_text('variant_config = "variant.yaml"\n' + config.read_text())
+    compiler = "  requirements:\n    build:\n    - mytool\n    - ${{ compiler('c') }}\n"
+    recipes = {
+        "native/ntool": "package:\n  name: ntool\n  version: '1.0'\nrequirements:\n  build:\n  - ${{ compiler('c') }}\n",
+        "wasm/pure": "package:\n  name: pure\n  version: '1.0'\nbuild:\n  noarch: generic\n",
+        "wasm/py": "package:\n  name: py\n  version: '1.0'\nrequirements:\n  build:\n  - ${{ compiler('c') }}\n  host:\n  - python\n",
+        # like jax: a package per flavor, a noarch one for both; and one that pins a flavor exactly
+        "wasm/mixed": "recipe:\n  name: mixed\n  version: '1.0'\noutputs:\n"
+        "- package:\n    name: mixedlib\n" + compiler + "- package:\n    name: mixed\n  build:\n    noarch: generic\n"
+        "- package:\n    name: mixed-exact\n  requirements:\n    run:\n    - ${{ pin_subpackage('mixedlib', exact=True) }}\n",
+        "wasm/user": "package:\n  name: user\n  version: '1.0'\nrequirements:\n  build:\n  - ${{ compiler('c') }}\n  host:\n  - pure\n",
+    }
+    for folder, text in recipes.items():
+        path = config.parent / f"recipes/recipes_{folder}/recipe.yaml"
+        path.parent.mkdir()
+        path.write_text(text)
+
+    def build(*names, **kwargs):
+        return emforge.build(*names, upload=["all"], dry_run=True, config=config, **kwargs)
+
+    def built(result):
+        return [Path(b["recipe"]).name for b in result["builds"]]
+
+    def uploaded(result):
+        return [file for b in result["builds"] for file in b.get("uploaded", [])]
+
+    names = ["mytool", "ntool", "pure", "mixed", "mixedlib", "mixed-exact", "user", "liba", "py"]
+    jobs = {(p, f): build(*names, platform=p, flavor=f) for p in ("emscripten-wasm32", "emscripten-wasm64") for f in ("emscripten", "emscripten-mt")}
+    native = build("mytool", "ntool", platform="native")
+    files = uploaded(native) + [file for job in jobs.values() for file in uploaded(job)]
+    assert len(files) == len(set(files))
+    assert set(files) == set(uploaded(build(*names)))  # what one job for everything uploads
+
+    # the first job has what has no flavor; the others build only what they need of it
+    first, last = jobs["emscripten-wasm32", "emscripten"], jobs["emscripten-wasm64", "emscripten-mt"]
+    assert {"pure", "liba"} <= {Path(file).name.split("-")[0] for file in uploaded(first)}
+    assert "liba" not in built(last) and "ntool" not in built(last)
+    assert {"mytool", "pure", "mixed", "user", "py"} == set(built(last))
+    assert {Path(file).name.rsplit("-", 2)[0] for file in uploaded(last)} == {"mixedlib", "mixed-exact", "user", "py"}
+    assert built(build("pure", "ntool", platform="emscripten-wasm64", flavor="emscripten-mt")) == []
+
+    # the compiler is set for wasm recipes only
+    for command in last["commands"]:
+        if command[1] == "build":
+            assert ("c_compiler=emscripten-mt" in command) == ("--target-platform" in command)
+
+    # --missing: the same split
+    missing = [build(missing=True, platform=p, flavor=f) for p, f in jobs]
+    files = [file for job in missing for file in uploaded(job)]
+    assert files and len(files) == len(set(files))
+    assert "ntool" not in built(missing[0])
+
+    # --variant: one value of another key, also for what is missing and uploaded
+    one = {"platform": "emscripten-wasm32", "flavor": "emscripten-mt", "variant": ["python=3.14"]}
+    result = build("py", **one)
+    (file,) = uploaded(result)
+    assert file in uploaded(jobs["emscripten-wasm32", "emscripten-mt"])
+    assert "python=3.14.* *_cp314" in result["commands"][0]
+    assert result["builds"][0]["uploaded"] == build("py", missing=True, **one)["builds"][0]["missing"]
+    assert len(uploaded(build("py", platform="emscripten-wasm32", variant=["python=3.14"]))) == 2  # both flavors
+
+    # only packages of the same flavor are copied from the channel: a test must not find the other one
+    for file in uploaded(first) + uploaded(jobs["emscripten-wasm32", "emscripten-mt"]):
+        if Path(file).name.startswith(("mixed-1.0", "mixedlib")):
+            (channel / file).parent.mkdir(parents=True, exist_ok=True)
+            (channel / file).touch()
+
+    def copied(result):
+        return {Path(c[1]).name for c in result["commands"] if c[0] == "download"}
+
+    names = {Path(file).name for file in uploaded(first) if Path(file).name.startswith(("mixed-1.0", "mixedlib"))}
+    assert len(names) == 2 and copied(build("mixedlib", platform="emscripten-wasm32", flavor="emscripten")) == names
+    assert len(copied(build("mixedlib", platform="emscripten-wasm32"))) == 3
+
+    for arguments, message in (
+        ({"flavor": "threads"}, "--flavor is emscripten or emscripten-mt"),
+        ({"flavor": "emscripten", "platform": "native"}, "not for --platform native"),
+        ({"variant": ["python=3.1"]}, "not one value of `python`.*3.14.* .*, 3.15"),
+        ({"variant": ["python=3"]}, "not one value"),
+        ({"variant": ["mixedlib=1.0"]}, "the wasm recipes use: none"),  # an exact pin, not a key of the file
+        ({"variant": ["c_compiler=emscripten"]}, "use --flavor"),
+    ):
+        with pytest.raises(emforge.Error, match=message):
+            build("liba", **arguments)
+
+
 def test_build_uploads_after_each_recipe(config, tmp_path):
     config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", (tmp_path / "channel").as_uri()))
 

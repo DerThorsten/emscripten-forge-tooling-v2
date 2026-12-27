@@ -29,7 +29,7 @@ from . import config as config_module
 from .graph import build_graph, build_order
 from .graph import dependents as graph_dependents
 from .lint import lint as lint_rules
-from .render import Output, render_all, render_command, render_recipe
+from .render import FLAVORS, Output, render_all, render_command, render_recipe
 from .runner import Runner, open_url
 from .sizes import contents as package_contents
 from .sizes import extracted_size
@@ -39,10 +39,10 @@ from .verify import verify as verify_rules
 CONFIG = "emforge.toml"
 
 
-def _load(config, platform: str | None):
+def _load(config, platform: str | None, variant: dict[str, str] = {}):
     """Config, rendered outputs and graph. Fails if a recipe does not render."""
     config = config_module.load(Path(config))
-    outputs, failures = render_all(config, platform)
+    outputs, failures = render_all(config, platform, variant)
     if failures:
         raise Error("\n".join(f"error: cannot render {f['recipe_dir']} ({f['platform'] or 'native'}):\n{f['error']}" for f in failures))
     return config, outputs, build_graph(outputs)
@@ -341,6 +341,8 @@ def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None
     everything built later (seen: libxml2 with threads built, libarchive
     without threads then found no libxml2; and libflang-rt without threads,
     uploaded but not yet in the channel's index, when that was still read).
+    `outputs` are those of the build: with `--flavor` or `--variant` the
+    other variants are not copied, so a test cannot pick one of them.
     """
     names = [(o.platform, _file_name(o)) for o in outputs]
     present = [(platform, name) for platform, name in names if _on_channel(config, platform, name)]
@@ -383,11 +385,58 @@ def _upload_file(config, runner: Runner, package: Path, attestation: bool = Fals
             time.sleep(30)
 
 
+def _compilers(flavor: str | None) -> dict[str, str]:
+    return {"c_compiler": flavor, "cxx_compiler": flavor} if flavor else {}
+
+
+def _one_value(config, wanted: list[str]) -> dict[str, str]:
+    """The full value of each `key=value`, which may be its beginning: python=3.14 -> 3.14.* *_cp314."""
+    if not wanted:
+        return {}
+    config, outputs, _ = _load(config, None)
+    text = config.variant_config.read_text() if config.variant_config.is_file() else ""
+    result = {}
+    for item in wanted:
+        key, _, value = item.partition("=")
+        if key in _compilers(FLAVORS[0]):
+            raise Error(f"error: --variant {item}: use --flavor, it sets both compilers")
+        # (a value that is not in the file is the exact pin of one package build)
+        values = sorted({o.variant[key] for o in outputs if o.build_for and o.variant.get(key, "\0") in text})
+        found = [v for v in values if v == value] or [v for v in values if value and v.startswith((f"{value}.", f"{value} "))]
+        if len(found) != 1:
+            raise Error(f"error: --variant {item}: not one value of `{key}` in {config.variant_config.name}; the wasm recipes use: {', '.join(values) or 'none'}")
+        result[key] = found[0]
+    return result
+
+
+def _files_of_other_jobs(config, renders: dict[str, list[Output]], platform: str | None, flavor: str) -> set[tuple[str, str]]:
+    """The package files (platform folder, file name) a `build --flavor` leaves to another job.
+
+    Every native package (`--platform native` builds those), and what an
+    earlier job makes too, in the order of the platforms in the config and of
+    `FLAVORS`: a package that uses no compiler has the same file name in both
+    flavors, a noarch one also on both platforms. `renders`: all outputs, per flavor.
+    """
+    platforms = [p for recipe_dir in config.recipe_dirs for p in recipe_dir.platforms or []]
+
+    def turn(build_for, of):
+        return platforms.index(build_for) if platform else 0, FLAVORS.index(of)
+
+    return {
+        (o.platform, _file_name(o))
+        for of, outputs in renders.items()
+        for o in outputs
+        if not o.build_for or turn(o.build_for, of) < turn(platform, flavor)
+    }
+
+
 def build(
     *names: str,
     since: str | None = None,
     with_dependents: bool = False,
     platform: str | None = None,
+    flavor: str | None = None,
+    variant: list[str] = (),
     missing: bool = False,
     keep_going: bool = False,
     extra: list[str] = (),
@@ -406,6 +455,14 @@ def build(
     `names`: package names, or folders with recipes. `since`: also every package whose recipe changed between this git ref and
     HEAD. `with_dependents`: also everything that needs the selected packages.
     `extra`: more arguments for rattler-build.
+    `flavor`: build the wasm packages with this compiler only (`emscripten`,
+    or `emscripten-mt` for threads). The builds for every platform and flavor
+    plus one for `native` can run at the same time and upload each package
+    once: a package that belongs to another of them (see
+    `_files_of_other_jobs`) is built only if a selected package needs it or
+    comes from the same recipe, and never uploaded.
+    `variant`: `key=value`, use only this value of a key in the variant file
+    for the wasm packages (`python=3.14`; the beginning of a value is enough).
     `missing`: only the recipe builds with a package that is not on our
     channel (what `status` reports as missing), of the selected packages or,
     without names and `since`, of all; each such build lists them in
@@ -419,32 +476,46 @@ def build(
     failed package are still built.
     """
     config_path = config
-    config, outputs, graph = _load(config, platform)
+    if (flavor or variant) and platform == "native":
+        raise Error("error: --flavor and --variant are for wasm packages, not for --platform native")
+    if flavor and flavor not in FLAVORS:
+        raise Error(f"error: --flavor is {' or '.join(FLAVORS)}")
+    chosen = _one_value(config, variant)
+    only = chosen | _compilers(flavor)
+    config, outputs, graph = _load(config, platform, only)
     # A recipe with noarch packages only is built for one wasm platform and
     # skips the others. A build for another platform takes such recipes too
     # (`borrowed`), builds them as that one platform does if a selected
     # package needs them, and does not upload them: the other build does.
-    borrowed = set()
+    # With `flavor` the same goes for every recipe of which another job
+    # uploads all packages (`others`).
+    borrowed, others = set(), set()
     if platform not in (None, "native"):
         here = {o.recipe_dir for o in outputs}
-        more = [o for o in _load(config_path, None)[1] if o.platform == "noarch" and o.recipe_dir not in here]
+        more = [o for o in _load(config_path, None, only)[1] if o.platform == "noarch" and o.recipe_dir not in here]
         borrowed = {(o.recipe_dir, o.build_for) for o in more}
         outputs, graph = outputs + more, build_graph(outputs + more)
+    if flavor:
+        renders = {f: _load(config_path, None, chosen | _compilers(f))[1] for f in FLAVORS}
+        others = _files_of_other_jobs(config, renders, platform, flavor)
+        ours = {(o.recipe_dir, o.build_for) for o in outputs if (o.platform, _file_name(o)) not in others}
+        borrowed |= {(o.recipe_dir, o.build_for) for o in outputs} - ours
     runner = Runner(dry_run)
     selected = set(_package_names(config, outputs, names))
     if since:
         selected |= set(_changed_names(config, runner, outputs, since))
     if with_dependents:
         selected |= graph_dependents(graph, list(selected))
-    if borrowed:
-        lent = {o.name for o in outputs if (o.recipe_dir, o.build_for) in borrowed}
-        selected -= lent - set().union(*(nx.ancestors(graph, name) for name in selected - lent))
     absent = None
     if missing:
         candidates = [o for o in outputs if o.name in selected or not (names or since)]
         files = [(o.platform, _file_name(o)) for o in candidates]
         absent = {f for f, there in zip(files, _present(config, files)) if not there}
         selected = {o.name for o in candidates if (o.platform, _file_name(o)) in absent}
+    if borrowed:
+        # (a name can have a borrowed native recipe and a wasm one of ours)
+        lent = {o.name for o in outputs} - {o.name for o in outputs if (o.recipe_dir, o.build_for) not in borrowed}
+        selected -= lent - set().union(*(nx.ancestors(graph, name) for name in selected - lent))
     ordered = build_order(graph, selected)
 
     # A recipe builds all its packages at once, once per platform: recipes are
@@ -479,7 +550,8 @@ def build(
             entry["status"] = "not run"  # an earlier build failed
             continue
         lent = (recipe_dir, build_for) in borrowed
-        stops = platform if lent else build_for  # (what a failure of this build stops)
+        # what a failure of this build stops (a borrowed noarch one: this platform)
+        stops = build_for and (platform if lent and platform else build_for)
         if recipe_names & (broken.get(None, set()) | broken.get(stops, set())):
             entry["status"] = "skipped"  # needs a failed package
             continue
@@ -487,7 +559,7 @@ def build(
         log = config.output_dir / "logs" / f"{folder.replace(os.sep, '_')}-{build_for or 'native'}.log"
         start = time.time()
         try:
-            runner.run(render_command(config, recipe_dir, build_for) + list(extra), log=log)
+            runner.run(render_command(config, recipe_dir, build_for, only) + list(extra), log=log)
             entry["status"] = "would build" if dry_run else "built"
         except Error as error:
             print(error, file=sys.stderr)
@@ -509,7 +581,7 @@ def build(
             entry["packages"] = sorted(f"{f.parent.name}/{f.name}" for f in files)
         if upload and entry["status"] != "failed" and not lent:
             # right away, so that a later failure or a long build does not hold it back
-            files = [f for f in files if "all" in upload or f.parent.name in upload]
+            files = [f for f in files if ("all" in upload or f.parent.name in upload) and (f.parent.name, f.name) not in others]
             problems = [] if dry_run else verify_rules({f"{f.parent.name}/{f.name}": read_package(f) for f in files})
             if problems:
                 print("\n".join(f"error: {p['package']}: [{p['rule']}] {p['message']}" for p in problems), file=sys.stderr)
