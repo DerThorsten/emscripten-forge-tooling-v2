@@ -322,7 +322,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   goes through `_code` in `sizes.py`.
 - `report a.json b.json` merges results of `build --json` and `sizes --json`
   of several jobs and prints one Markdown text: failed builds with the end of
-  their log, builds that were not run, warnings, build times, and the tables
+  the log (one per recipe, it mostly fails everywhere for one reason), builds that were not run, warnings, build times, and the tables
   of `sizes`. The recipes repo posts it as a comment on a pull request
   (posting is done there, with `gh`, by a workflow with write access), so it
   must stay short: every list has a limit in `report.py`. The texts are

@@ -38,9 +38,9 @@ def test_warnings():
 
 
 BUILDS = [
-    {"where": "recipes/a (emscripten-wasm32)", "status": "built", "seconds": 60, "flavor": "emscripten"},
-    {"where": "recipes/b (emscripten-wasm32)", "status": "failed", "seconds": 600, "flavor": "emscripten-mt", "log_tail": ["x"] * 40 + ["\x1b[31merror: no `foo`"]},
-    {"where": "recipes/c (native)", "status": "skipped", "machine": "Linux"},
+    {"recipe": "recipes/a", "where": "recipes/a (emscripten-wasm32)", "status": "built", "seconds": 60, "flavor": "emscripten"},
+    {"recipe": "recipes/b", "where": "recipes/b (emscripten-wasm32)", "status": "failed", "seconds": 600, "flavor": "emscripten-mt", "log_tail": ["x"] * 40 + ["\x1b[31merror: no `foo`"]},
+    {"recipe": "recipes/c", "where": "recipes/c (native)", "status": "skipped", "machine": "Linux"},
 ]
 
 
@@ -62,6 +62,10 @@ def test_report(tmp_path):
     assert "\nerror: no 'foo'\n```\n" in text and text.count("\nx") == 29 and "- `recipes/c (native), Linux`" in text
     assert text.index("- 10.0 min: `recipes/b (emscripten-wasm32), emscripten-mt`") < text.index("- 1.0 min")
     assert text.count("<details>") == text.count("</details>")
+    # a recipe that fails in several jobs: one log
+    other = BUILDS[1] | {"where": "recipes/b (emscripten-wasm64)"}
+    twice = "\n".join(markdown(result | {"builds": [*BUILDS, other]}))
+    assert twice.count("```text") == 1 and "2 failed" in twice and "- `recipes/b (emscripten-wasm64), emscripten-mt`" in twice.split("```text")[0]
     # its own result can be read again
     (tmp_path / "merged.json").write_text(merged)
     assert run("merged.json") == text
@@ -72,7 +76,7 @@ def test_report(tmp_path):
 def test_untrusted():
     """A pull request writes the JSON: its texts stay text in the comment, and it stays short enough."""
     evil = "a`|b\n```\n</details>\n# @someone <img src=x> [x](https://example.com) \u202e"
-    build = {"where": evil, "status": "failed", "seconds": 1, "flavor": evil, "log_tail": [evil, "```", "~~~"], "problems": [{"package": evil, "message": evil}]}
+    build = {"recipe": evil, "where": evil, "status": "failed", "seconds": 1, "flavor": evil, "log_tail": [evil, "```", "~~~"], "problems": [{"package": evil, "message": evil}]}
     result = {"builds": [build, build | {"status": "skipped"}], "packages": [package(evil, depends=[evil], old=before())], "existing": [], "notes": []}
     result["warnings"] = warnings(result["packages"])
     lines = markdown(result)
@@ -84,7 +88,7 @@ def test_untrusted():
     text = "\n".join(part for line in outside for part in line.split("`")[::2])  # what is not in a code span
     assert not any(bad in text for bad in ("example.com", "@", "<img")) and text.count("<details>") == text.count("</details>")
 
-    many = [build | {"log_tail": ["y" * 1000] * 100}] * 300
+    many = [build | {"recipe": str(i % 100), "log_tail": ["y" * 1000] * 100} for i in range(1000)]
     result |= {"builds": many, "packages": [package(f"p{i}", compiled=0) for i in range(2000)]}
     result["warnings"] = warnings(result["packages"])
     assert len("\n".join(markdown(result))) < 65_000

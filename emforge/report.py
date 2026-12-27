@@ -11,7 +11,7 @@ from .sizes import MAX_MARKDOWN, _code, _human, table
 
 SIZE_CHANGE = 0.2  # of the .conda file; smaller changes are not worth a warning
 SIZE_MIN = 100_000  # bytes; nor are changes of less than this
-MAX_WARNINGS, MAX_LOGS, MAX_LOG_LINES, MAX_BUILDS = 30, 5, 30, 40  # shown in the Markdown
+MAX_WARNINGS, MAX_LOGS, MAX_LOG_LINES, MAX_BUILDS = 30, 5, 30, 20  # shown in the Markdown
 
 
 def _depends(package: dict) -> dict[str, str]:
@@ -79,12 +79,18 @@ def markdown(result: dict) -> list[str]:
         lines += [f"**{done} recipe build(s) passed, {len(failed)} failed, {len(skipped)} not run; {len(result['warnings'])} warning(s)**", ""]
     if failed:
         lines += ["#### Failed", ""]
-        for build in failed[:MAX_LOGS]:
-            problems = [f"- {_code(p['package'])}: {_code(p['message'])}" for p in build.get("problems") or []]
-            lines += [f"- {_where(build)}", *problems[:MAX_LOGS], ""]
-            if build.get("log_tail"):
-                lines += ["<details><summary>End of its log</summary>", "", *_log(build["log_tail"]), "", "</details>", ""]
-        lines += [f"- {_where(b)}" for b in failed[MAX_LOGS:MAX_BUILDS]] + _more(MAX_BUILDS, len(failed)) + [""]
+        # A recipe mostly fails in every job for the same reason: one log for all of them.
+        recipes = {}
+        for build in failed:
+            recipes.setdefault(build["recipe"], []).append(build)
+        for i, same in enumerate(list(recipes.values())[:MAX_BUILDS]):
+            lines += [f"- {_where(b)}" for b in same[:MAX_LOGS]] + _more(MAX_LOGS, len(same))
+            if i < MAX_LOGS:
+                problems = [f"- {_code(p['package'])}: {_code(p['message'])}" for p in same[0].get("problems") or []]
+                lines += problems[:MAX_LOGS] + [""]
+                if same[0].get("log_tail"):
+                    lines += ["<details><summary>End of the first log</summary>", "", *_log(same[0]["log_tail"]), "", "</details>", ""]
+        lines += _more(MAX_BUILDS, len(recipes)) + [""]
     if skipped:
         lines += ["#### Not run, because another build failed", ""]
         lines += [f"- {_where(b)}" for b in skipped[:MAX_BUILDS]] + _more(MAX_BUILDS, len(skipped)) + [""]
