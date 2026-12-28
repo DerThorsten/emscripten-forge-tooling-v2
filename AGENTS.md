@@ -159,6 +159,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   `bump/<group>-<version>-<hash of its members>` (without the version if they
   have several), `<group> <old> -> <new> (10 of 37 recipes)`. Closing it
   declines the wave, so the group stops there until a newer version.
+  It gets the label `automerge`, unless its description starts with
+  `PATCHES_TO_FIX`: then whoever fixes them sets the label.
   Not done: rebuilding dependents, the pins in the variant file, closing the
   pull request of a version when a newer one is proposed.
 - `migrate` lists the recipes with packages that are not on the channel
@@ -183,32 +185,30 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
     packages are there, or the pin or version changed. Not because a version
     update is open: if that is declined, a closed migration would count as
     declined too.
-- `merge-bumps` merges (by rebase, at most `--limit`, 10) the open pull
-  requests from `bump/...` and `migrate/...` branches that are ready, and lists the others as
-  `waiting` with the first reason found. A command of its own, not an option
-  of `bump`: other arguments, another result, and it looks up no versions.
+- `merge-bumps` merges (squashed to one commit, at most `--limit`, 10) the
+  open pull requests with the label `automerge` that are ready, and lists the
+  others with the label as `waiting` with the first reason found. `bump` and
+  `migrate` set the label; people set it on any other pull request, also on
+  one of the bot they fixed.
   The rules (`_not_ready` in `api.py`):
-  - opened by `bot` (emforge.toml), and every commit has the bot as author and
-    committer: a fix pushed by hand is merged by hand. (GitHub finds the
-    account of a commit by its e-mail address, so this is no protection
-    against somebody with write access who forges it.) It is a setting, not
-    the account of the token, so a `--dry-run` with any login says the same.
-  - no draft, no conflict, the description does not start with
-    `PATCHES_TO_FIX`, only recipe folders are changed.
-  - no check of the newest commit failed or is running, and one succeeded per
-    wasm platform (the platform is in its name). A cancelled `macos` job
-    blocks only if a native recipe is changed.
-  - none of its packages is a key of the variant file (a migration keeps the
-    version, so it may be), and no recipe outside
-    the pull request and its update group asks for a version (`specs` of an
-    output) that the version now has and the new one has not.
+  - no draft, no conflict, not from a fork (its owner could push after the
+    label was set; to a branch here only people with write access can).
+  - every check of the newest commit succeeded (or was skipped), and one
+    succeeded per wasm platform (the platform is in its name). So a pull
+    request that builds nothing is merged by hand.
   - what is installed to build and use it (`installed` in `graph.py`: direct
-    needs and what those need at runtime, not for tests) is not updated by
-    another open pull request of the bot, and is on the channel in the
+    needs and what those need at runtime, not for tests) is not changed by
+    another open one with the label, and is on the channel in the
     version of the recipes here. Of two that need each other the older goes
     first. Its checks are not run again after that (they saw the old
     dependency): the publish run builds and tests it before the upload.
-  - of two for the same recipe only the newer one.
+    A recipe that is not here yet is not in the graph: one that needs a new
+    recipe of another pull request gets the label when that is published.
+  - only if `bot` (emforge.toml) opened it, as nobody looked at it: none of
+    its packages is a key of the variant file (a migration keeps the version,
+    so it may be); no recipe outside the pull request and its update group
+    asks for a version (`specs` of an output) that the version now has and
+    the new one has not; of two for the same recipe only the newer one.
   The commit that was looked at is the one merged (`--match-head-commit`).
 
 - `[port] prefixed = "<folder>"` in emforge.toml: a folder in the recipes

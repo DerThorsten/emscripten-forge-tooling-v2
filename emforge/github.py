@@ -11,6 +11,8 @@ from pathlib import Path
 from . import Error
 from .runner import Runner
 
+AUTOMERGE = "automerge"  # the label of pull requests that `merge-bumps` may merge
+
 
 def _read(runner: Runner, root: Path, cmd: list[str]) -> str:
     try:
@@ -41,23 +43,25 @@ def pull_requests(runner: Runner, root: Path) -> dict[str, str]:
 
 def open_bumps(runner: Runner, root: Path, base: str) -> list[dict]:
     """The open pull requests into `base` from a branch bump/... or migrate/..., oldest first, as `gh` describes them."""
-    fields = "number,title,url,author,headRefName,headRefOid,isDraft,mergeable,body,files,statusCheckRollup"
+    return _open_ones(runner, root, base, lambda p: p["headRefName"].startswith(("bump/", "migrate/")))
+
+
+def open_automerges(runner: Runner, root: Path, base: str) -> list[dict]:
+    """The same for those with the label `AUTOMERGE`."""
+    return _open_ones(runner, root, base, lambda p: AUTOMERGE in {label["name"] for label in p["labels"]})
+
+
+def _open_ones(runner: Runner, root: Path, base: str, wanted) -> list[dict]:
+    fields = "number,title,url,author,headRefName,headRefOid,isDraft,isCrossRepository,labels,mergeable,files,statusCheckRollup"
     cmd = ["gh", "pr", "list", "--state", "open", "--base", base, "--limit", "1000", "--json", fields]
     for attempt in range(6):
         if attempt:
             time.sleep(5)
-        found = [p for p in json.loads(_read(runner, root, cmd)) if p["headRefName"].startswith(("bump/", "migrate/"))]
+        found = [p for p in json.loads(_read(runner, root, cmd)) if wanted(p)]
         # (GitHub only finds out whether there is a conflict when asked, and says UNKNOWN until then)
         if all(p["mergeable"] != "UNKNOWN" for p in found):
             break
     return sorted(found, key=lambda p: p["number"])
-
-
-def committers(runner: Runner, root: Path, number: int) -> set[str]:
-    """The logins of all authors and committers of a pull request's commits; "unknown" for one without an account."""
-    pages = _read(runner, root, ["gh", "api", "--paginate", "--slurp", f"repos/{{owner}}/{{repo}}/pulls/{number}/commits?per_page=100"])
-    commits = [commit for page in json.loads(pages) for commit in page]
-    return {(commit[role] or {}).get("login", "unknown") for commit in commits for role in ("author", "committer")}
 
 
 def file_at(runner: Runner, root: Path, path: str, commit: str) -> str:
@@ -66,10 +70,10 @@ def file_at(runner: Runner, root: Path, path: str, commit: str) -> str:
 
 
 def merge(runner: Runner, root: Path, pull_request: dict) -> None:
-    """Merge by rebase, only if the branch is still at the commit that was looked at."""
+    """Merge as one commit, only if the branch is still at the commit that was looked at."""
     for attempt in range(3):
         try:
-            return runner.run(["gh", "pr", "merge", pull_request["number"], "--rebase", "--match-head-commit", pull_request["headRefOid"]], cwd=root)
+            return runner.run(["gh", "pr", "merge", pull_request["number"], "--squash", "--match-head-commit", pull_request["headRefOid"]], cwd=root)
         except Error:  # (right after another merge GitHub may answer "Base branch was modified")
             if attempt == 2:
                 raise
@@ -81,7 +85,7 @@ def close(runner: Runner, root: Path, number: int, comment: str) -> None:
     runner.run(["gh", "pr", "close", str(number), "--comment", comment], cwd=root)
 
 
-def open_pull_request(runner: Runner, root: Path, base: str, branch: str, files: list[Path], title: str, body: str, label: str | None = None) -> None:
+def open_pull_request(runner: Runner, root: Path, base: str, branch: str, files: list[Path], title: str, body: str, labels: tuple[str, ...] = ()) -> None:
     """Move the changes of `files` from the checked out `base` to a new branch and open a pull request for it.
 
     `base` is checked out again at the end, also after an error. A `branch`
@@ -91,6 +95,6 @@ def open_pull_request(runner: Runner, root: Path, base: str, branch: str, files:
         runner.run(["git", "checkout", "--quiet", "-B", branch], cwd=root)
         runner.run(["git", "commit", "--quiet", "-m", title, "--", *files], cwd=root)
         runner.run(["git", "push", "--quiet", "--force", "origin", branch], cwd=root)
-        runner.run(["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body] + (["--label", label] if label else []), cwd=root)
+        runner.run(["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body] + (["--label", ",".join(labels)] if labels else []), cwd=root)
     finally:
         runner.run(["git", "checkout", "--quiet", "--force", base], cwd=root)

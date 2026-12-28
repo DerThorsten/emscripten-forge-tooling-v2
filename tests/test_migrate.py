@@ -79,7 +79,7 @@ def as_pull_request(github, number, name, branch, state="OPEN"):  # noqa: F811
     return {
         "number": number, "state": state, "isCrossRepository": False, "title": name, "url": f"https://github.com/pull/{number}",
         "author": BOT, "headRefName": branch, "headRefOid": github.git("rev-parse", "main"), "isDraft": False, "mergeable": "MERGEABLE",
-        "body": "", "files": [{"path": f"recipes/recipes_wasm/{name}/recipe.yaml"}],
+        "labels": [{"name": "migration"}, {"name": "automerge"}], "files":[{"path": f"recipes/recipes_wasm/{name}/recipe.yaml"}],
         "statusCheckRollup": [job("linux (emscripten-wasm32)"), job("linux (emscripten-wasm64)")],
     }
 
@@ -109,7 +109,7 @@ def test_a_migration_from_start_to_end(migration, channel):
     branch = found["low"]["branch"]
     assert re.fullmatch(r"migrate/low-[0-9a-f]{8}", branch)
     (created,) = migration.created()
-    assert created[5] == "migrate: low (zlib 1.3 -> 2)" and created[-2:] == ["--label", "migration"]
+    assert created[5] == "migrate: low (zlib 1.3 -> 2)" and created[-2:] == ["--label", "migration,automerge"]
     data = json.loads(created[7].split("```json\n")[1].split("```")[0])
     assert data["pins"] == {"zlib": [["1.3"], ["2"]]} and data["recipes"] == ["recipes/recipes_wasm/low"] and len(data["missing"]) == 2
     assert migration.git("diff", "--name-only", "main", branch) == "recipes/recipes_wasm/low/recipe.yaml"
@@ -214,5 +214,4 @@ def test_merge_bumps_merges_a_migration(migration, monkeypatch):
     commit(migration, "pin low")
     branch = next(b for b in migration.branches() if "migrate/" in b).removeprefix("refs/heads/")
     found = as_pull_request(migration, 7, "low", branch) | {"headRefOid": migration.git("rev-parse", branch)}
-    migration.commits = {"7": [{"author": BOT, "committer": BOT}]}
     assert merge(migration, [found]) == ([7], {})
