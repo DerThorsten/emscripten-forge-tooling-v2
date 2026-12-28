@@ -7,7 +7,7 @@ from test_bump import channel, repo  # noqa: F401  (fixtures)
 from test_bump_pull_requests import github  # noqa: F401
 
 import emforge
-from emforge import Error, cli
+from emforge import cli
 
 BOT = {"login": "the-bot"}
 
@@ -29,11 +29,10 @@ def bumps(github, channel, monkeypatch):  # noqa: F811
         found.append({
             "number": number, "title": f"{name} 1.2.3 -> 2.0.0", "url": f"https://github.com/pull/{number}", "author": BOT,
             "headRefName": f"bump/{name}-2.0.0", "headRefOid": github.git("rev-parse", f"bump/{name}-2.0.0"),
-            "isDraft": False, "mergeable": "MERGEABLE", "body": "Updates to the newest release",
+            "isDraft": False, "isCrossRepository": False, "labels": [{"name": "automerge"}], "mergeable": "MERGEABLE",
             "files": [{"path": f"recipes/recipes_wasm/{name}/recipe.yaml"}],
             "statusCheckRollup": [job("linux (emscripten-wasm32)"), job("linux (emscripten-wasm64)"), job("macos", "SKIPPED")],
         })
-    github.commits = {str(p["number"]): [{"author": BOT, "committer": BOT}] for p in found}
     return found
 
 
@@ -51,7 +50,6 @@ def append(github, name, text):  # noqa: F811
 def merge(github, bumps, **kwargs):  # noqa: F811
     """The numbers merged, and number -> reason of the others."""
     (github.gh / "existing.json").write_text(json.dumps(bumps))
-    (github.gh / "commits.json").write_text(json.dumps(github.commits))
     result = emforge.merge_bumps(config=github.root / "emforge.toml", **kwargs)
     return [p["number"] for p in result["merged"]], {p["number"]: p["reason"] for p in result["waiting"]}
 
@@ -62,11 +60,21 @@ def merge_calls(github):  # noqa: F811
 
 
 def test_green_ones_are_merged(github, bumps):  # noqa: F811
-    other = bumps[0] | {"number": 3, "headRefName": "my-branch"}
+    other = bumps[0] | {"number": 3, "labels": [{"name": "migration"}]}  # (without the label)
     assert merge(github, [*bumps, other], dry_run=True) == ([1, 2], {})
     assert not merge_calls(github)
     assert merge(github, [*bumps, other]) == ([1, 2], {})
-    assert merge_calls(github)[0] == ["1", "--rebase", "--match-head-commit", bumps[0]["headRefOid"]]
+    assert merge_calls(github)[0] == ["1", "--squash", "--match-head-commit", bumps[0]["headRefOid"]]
+
+
+def test_one_of_a_person(github, bumps):  # noqa: F811
+    """The label is enough: any branch, any files."""
+    files = [{"path": "recipes/recipes_wasm/up/recipe.yaml"}, {"path": "recipes/recipes_wasm/new/recipe.yaml"}, {"path": "variant.yaml"}]
+    mine = bumps[0] | {"author": {"login": "somebody"}, "headRefName": "my-branch", "files": files}
+    assert merge(github, [mine]) == ([1], {})
+    assert merge(github, [mine | {"labels": []}]) == ([], {})
+    red = mine | {"statusCheckRollup": [*mine["statusCheckRollup"], job("linux (emscripten-wasm64, emscripten-mt)", "FAILURE")]}
+    assert merge(github, [red]) == ([], {1: "check linux (emscripten-wasm64, emscripten-mt): failure"})
 
 
 def test_limit(github, bumps):  # noqa: F811
@@ -76,14 +84,12 @@ def test_limit(github, bumps):  # noqa: F811
 @pytest.mark.parametrize(
     "change, reason",
     [
-        ({"author": {"login": "somebody"}}, "opened by somebody, not by the-bot"),
+        ({"isCrossRepository": True}, "is from a fork, whose owner can change it after it got the label; merge it by hand"),
         ({"isDraft": True}, "is a draft"),
         ({"mergeable": "CONFLICTING"}, "has a merge conflict"),
         ({"mergeable": "UNKNOWN"}, "GitHub does not say yet whether it has a conflict"),
-        ({"body": "**Patches to fix before this can build** (tried on the new source)"}, "its description names patches to fix"),
         ({"statusCheckRollup": []}, "no successful check for emscripten-wasm32"),
         ({"statusCheckRollup": [job("linux (emscripten-wasm32)")]}, "no successful check for emscripten-wasm64"),
-        ({"files": [{"path": "recipes/recipes_wasm/up/recipe.yaml"}, {"path": "variant.yaml"}]}, "changes more than recipes: variant.yaml"),
     ],
 )
 def test_what_waits(github, bumps, change, reason):  # noqa: F811
@@ -97,26 +103,12 @@ def test_what_waits(github, bumps, change, reason):  # noqa: F811
         ({"name": "x", "status": "IN_PROGRESS", "conclusion": ""}, "check x: in_progress"),
         ({"context": "status", "state": "PENDING"}, "check status: pending"),
         (job("plan", "CANCELLED"), "check plan: cancelled"),
-        (job("macos", "CANCELLED"), None),  # (no native recipe is changed)
+        (job("macos", "CANCELLED"), "check macos: cancelled"),
     ],
 )
 def test_every_check_counts(github, bumps, check, reason):  # noqa: F811
     bumps[0]["statusCheckRollup"].append(check)
-    assert merge(github, bumps[:1]) == (([], {1: reason}) if reason else ([1], {}))
-
-
-def test_a_native_recipe_needs_the_macos_job(github, bumps):  # noqa: F811
-    native = next((github.root / "recipes/recipes_native").rglob("recipe.yaml"))
-    bumps[0]["files"] = [{"path": native.relative_to(github.root).as_posix()}]
-    bumps[0]["statusCheckRollup"][2] = job("macos", "CANCELLED")
-    assert merge(github, bumps[:1]) == ([], {1: "check macos: cancelled"})
-
-
-@pytest.mark.parametrize("role", ["author", "committer"])
-@pytest.mark.parametrize("who, name", [({"login": "somebody"}, "somebody"), (None, "unknown")])
-def test_a_commit_by_somebody_else_blocks(github, bumps, role, who, name):  # noqa: F811
-    github.commits["1"].append({"author": BOT, "committer": BOT} | {role: who})
-    assert merge(github, bumps) == ([2], {1: f"has commits by {name}, not only by the-bot; merge it by hand"})
+    assert merge(github, bumps[:1]) == ([], {1: reason})
 
 
 def test_a_dependency_first(github, bumps, channel):  # noqa: F811
@@ -126,8 +118,9 @@ def test_a_dependency_first(github, bumps, channel):  # noqa: F811
     assert merge(github, bumps[:1]) == ([], {1: "needs packages that are not on the channel yet: up2 1.2.3"})
     channel.add("up2")
     assert merge(github, bumps[:1]) == ([1], {})
-    # one of somebody else does not hold it back
-    assert merge(github, [bumps[0], bumps[1] | {"author": {"login": "somebody"}}])[0] == [1]
+    # one of a person holds it back too, one without the label does not
+    assert merge(github, [bumps[0], bumps[1] | {"author": {"login": "somebody"}}])[0] == [2]
+    assert merge(github, [bumps[0], bumps[1] | {"labels": []}])[0] == [1]
 
 
 def test_recipes_that_need_each_other(github, bumps, channel):  # noqa: F811
@@ -138,7 +131,6 @@ def test_recipes_that_need_each_other(github, bumps, channel):  # noqa: F811
 
 
 def test_the_newer_update_of_a_recipe(github, bumps):  # noqa: F811
-    github.commits["3"] = github.commits["1"]
     assert merge(github, [bumps[0], bumps[0] | {"number": 3}]) == ([3], {1: "#3 updates the same recipe"})
 
 
@@ -159,13 +151,6 @@ def test_a_wider_pin(github, bumps):  # noqa: F811
     assert merge(github, bumps[:1]) == ([1], {})
 
 
-def test_pinned_in_the_variant_file(github, bumps):  # noqa: F811
-    variants = github.root / "variant.yaml"
-    variants.write_text((variants.read_text() if variants.exists() else "") + "\nup:\n  - 1.2\n")
-    commit(github, "pin")
-    assert merge(github, bumps) == ([2], {1: "pinned in variant.yaml: up"})
-
-
 def test_a_refused_merge(github, bumps, capfd):  # noqa: F811
     merge(github, bumps, dry_run=True)
     (github.gh / "refuse").touch()
@@ -173,8 +158,3 @@ def test_a_refused_merge(github, bumps, capfd):  # noqa: F811
         cli.app(["merge-bumps", "--json", "--config", str(github.root / "emforge.toml")], exit_on_error=False)
     result = json.loads(capfd.readouterr().out)
     assert result["merged"] == [] and [p["failed"] for p in result["waiting"]] == [True, True]
-
-
-def test_needs_the_name_of_the_bot(github):  # noqa: F811
-    with pytest.raises(Error, match="add bot = "):
-        emforge.merge_bumps(config=github.root / "emforge.toml")

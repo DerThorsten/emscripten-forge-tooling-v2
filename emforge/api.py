@@ -312,8 +312,12 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     probed = [names[e["recipe"]] for e in outdated if "found_by" in e]
     problems = [f"- `{e['recipe']}/{patch}` does not apply\n" for e in updated for patch in e.get("patches_failed", [])]
     problems += [f"- the patches of `{e['recipe']}` could not be tried: `{' '.join(e['patches_unchecked'].split())}`\n" for e in updated if "patches_unchecked" in e]
+    variants = config.variant_config.read_text() if config.variant_config.is_file() else ""
+    keys = {key.replace("-", "_") for key in re.findall(r"^([\w.-]+):", variants, re.MULTILINE)}
+    pinned = sorted({p for e in outdated for p in e["packages"] if p.replace("-", "_") in keys})
     body = (
         (f"{PATCHES_TO_FIX} (tried on the new source):\n\n{''.join(problems)}\n" if problems else "")
+        + (f"Pinned in {config.variant_config.name}: {', '.join(pinned)}. Set the label `{github.AUTOMERGE}` if this can be merged.\n\n" if pinned else "")
         + "Updates to the newest release (version, checksums, build number 0):\n\n"
         + "".join(f"- `{e['recipe']}` ({', '.join(e['packages'])}) {e['current']} -> {e['version']}" + (f" ({e['reason']})" if "reason" in e else "") + "\n" for e in outdated)
         + (f"\n{waiting} more recipes of the group {group} follow when these packages are on the channel; until then it has both versions.\n" if waiting else "")
@@ -324,7 +328,9 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     opened = {"branch": branch, "title": title}
     try:
         files = [recipes[e["recipe"]][0].recipe_dir / "recipe.yaml" for e in outdated]
-        github.open_pull_request(runner, config.root, base, branch, files, title, body)
+        # (else a person has to look at it, who then sets the label)
+        labels = () if problems or pinned else (github.AUTOMERGE,)
+        github.open_pull_request(runner, config.root, base, branch, files, title, body, labels)
     except Error as error:
         opened |= {"status": "failed", "reason": str(error)}
     else:
@@ -476,27 +482,24 @@ def _migration_pull_request(config, runner: Runner, recipes: dict, unit: list[Pa
         if not runner.dry_run:
             for path, text in texts.items():
                 path.write_text(text)
-        github.open_pull_request(runner, config.root, base, branch, list(texts), title, body, label="migration")
+        github.open_pull_request(runner, config.root, base, branch, list(texts), title, body, labels=("migration", github.AUTOMERGE))
     except Error as error:
         return result | {"status": "failed", "reason": str(error)}
     return result | {"status": "would open" if runner.dry_run else "opened"}
 
 
 def merge_bumps(*, limit: int = 10, config=CONFIG, dry_run: bool = False) -> dict:
-    """Merge (by rebase) the open version updates and migrations of the bot that are green.
+    """Merge (each as one commit) the open pull requests with the label `automerge` that are green.
 
-    Looks at the open pull requests from a branch bump/... or migrate/..., oldest first, and
-    merges at most `limit`. `merged` lists them, `waiting` the others, each
-    with the `reason` (see `_not_ready`; `failed`: GitHub refused the merge).
-    The bot is `bot` in emforge.toml.
+    Oldest first, at most `limit`. `merged` lists them, `waiting` the others
+    with the label, each with the `reason` (see `_not_ready`; `failed`: GitHub
+    refused the merge).
     """
     config, outputs, graph = _load(config, None)
-    if not config.bot:
-        raise Error('error: whose pull requests may be merged? add bot = "<login>" to emforge.toml')
     runner = Runner(dry_run)
     base = github.default_branch(runner, config.root)
     bumps = []
-    for bump in github.open_bumps(runner, config.root, base):
+    for bump in github.open_automerges(runner, config.root, base):
         files = [config.root / f["path"] for f in bump["files"]]
         mine = [o for o in outputs if any(f.is_relative_to(o.recipe_dir) for f in files)]
         bumps.append(bump | {"outputs": mine, "names": {o.name for o in mine}})
@@ -520,35 +523,24 @@ def merge_bumps(*, limit: int = 10, config=CONFIG, dry_run: bool = False) -> dic
 
 
 def _not_ready(config, runner: Runner, outputs: list[Output], graph, bump: dict, bumps: list[dict]) -> str | None:
-    """Why this version update must not be merged now; None if it can be. `bumps`: all open ones."""
-    login = bump["author"]["login"]
-    if login != config.bot:
-        return f"opened by {login}, not by {config.bot}"
+    """Why this pull request must not be merged now; None if it can be. `bumps`: all open ones with the label."""
+    if bump["isCrossRepository"]:
+        return "is from a fork, whose owner can change it after it got the label; merge it by hand"
     if bump["isDraft"]:
         return "is a draft"
     if bump["mergeable"] != "MERGEABLE":
         return "has a merge conflict" if bump["mergeable"] == "CONFLICTING" else "GitHub does not say yet whether it has a conflict"
-    if bump["body"].startswith(PATCHES_TO_FIX):
-        return "its description names patches to fix"
     if reason := _checks_problem(config, bump):
         return reason
-    if others := github.committers(runner, config.root, bump["number"]) - {config.bot}:
-        return f"has commits by {', '.join(sorted(others))}, not only by {config.bot}; merge it by hand"
 
     recipes = {o.recipe_dir: o for o in bump["outputs"]}  # (one output of each)
-    if outside := [f["path"] for f in bump["files"] if not any((config.root / f["path"]).is_relative_to(d) for d in recipes)]:
-        return f"changes more than recipes: {', '.join(outside)}"
-    text = config.variant_config.read_text() if config.variant_config.is_file() else ""
-    pinned = {key.replace("-", "_") for key in re.findall(r"^([\w.-]+):", text, re.MULTILINE)}
-    # (a migration keeps the version)
-    if not bump["headRefName"].startswith("migrate/") and (keys := sorted(name for name in bump["names"] if name.replace("-", "_") in pinned)):
-        return f"pinned in {config.variant_config.name}: {', '.join(keys)}"
-
+    by_bot = bump["author"]["login"] == config.bot
     needs = installed(graph, bump["names"])
     for other in bumps:
-        if other["number"] == bump["number"] or other["author"]["login"] != config.bot:
+        if other["number"] == bump["number"]:
             continue
-        if other["number"] > bump["number"] and recipes.keys() & {o.recipe_dir for o in other["outputs"]}:
+        same_author = by_bot and other["author"]["login"] == config.bot
+        if same_author and other["number"] > bump["number"] and recipes.keys() & {o.recipe_dir for o in other["outputs"]}:
             return f"#{other['number']} updates the same recipe"
         # (if both need each other the older one goes first)
         if needs & other["names"] and not (bump["number"] < other["number"] and installed(graph, other["names"]) & bump["names"]):
@@ -557,17 +549,16 @@ def _not_ready(config, runner: Runner, outputs: list[Output], graph, bump: dict,
     present = _present(config, [(o.platform, _file_name(o)) for o in needed])
     if missing := sorted({f"{o.name} {o.version}" for o, there in zip(needed, present) if not there}):
         return f"needs packages that are not on the channel yet: {', '.join(missing)}"
-    return _pin_problem(config, runner, outputs, recipes, bump["headRefOid"])
+    return _pin_problem(config, runner, outputs, recipes, bump["headRefOid"]) if by_bot else None
 
 
 def _checks_problem(config, bump: dict) -> str | None:
     """Why the checks of a pull request's newest commit do not say that it works; None if they do.
 
-    There must be a successful one per wasm platform (its name contains the
-    platform, as "linux (emscripten-wasm32)") and none that failed. A cancelled
-    macOS job only counts if the pull request changes a native recipe.
+    All must have succeeded or be skipped, and there must be a successful one
+    per wasm platform (its name contains the platform, as "linux
+    (emscripten-wasm32)"): no checks at all are not green.
     """
-    native = any(o.build_for is None for o in bump["outputs"])
     succeeded = []
     for check in bump["statusCheckRollup"]:
         # (a commit status has `context` and `state`, a job `name`, `status` and `conclusion`)
@@ -575,7 +566,7 @@ def _checks_problem(config, bump: dict) -> str | None:
         state = check.get("conclusion") or check.get("status") or check.get("state")
         if state == "SUCCESS":
             succeeded.append(name)
-        elif state not in ("SKIPPED", "NEUTRAL") and not (name == "macos" and state == "CANCELLED" and not native):
+        elif state not in ("SKIPPED", "NEUTRAL"):
             return f"check {name}: {state.lower()}"
     for platform in sorted({p for d in config.recipe_dirs for p in d.platforms}):
         if not any(platform in name for name in succeeded):

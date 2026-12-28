@@ -29,9 +29,6 @@ elif sys.argv[1:3] == ["pr", "merge"]:
         sys.exit("Resource not accessible by personal access token")
     with open(folder / "merged", "a") as file:
         file.write(json.dumps(sys.argv[3:]) + "\\n")
-elif sys.argv[1] == "api" and "/commits?" in sys.argv[-1]:
-    number = sys.argv[-1].split("/pulls/")[1].split("/")[0]
-    print(json.dumps([json.loads((folder / "commits.json").read_text())[number]]))
 elif sys.argv[1] == "api":
     path, commit = sys.argv[-1].split("/contents/")[1].split("?ref=")
     sys.exit(subprocess.run(["git", "show", f"{{commit}}:{{path}}"]).returncode)
@@ -99,6 +96,7 @@ def test_one_pull_request_per_recipe(github):
     assert [c[:6] for c in github.created()] == [
         ["--base", "main", "--head", f"bump/{name}-2.0.0", "--title", f"{name} 1.2.3 -> 2.0.0"] for name in ("up", "up2")
     ]
+    assert all(c[-2:] == ["--label", "automerge"] for c in github.created())
     github.assert_back_on_main()
 
 
@@ -107,9 +105,18 @@ def test_the_pull_request_names_patches_that_do_not_apply(github):
     github.git("add", ".")
     github.git("commit", "-q", "-m", "patches")
     assert github.bump("up")["up"]["status"] == "opened"
-    body = github.created()[0][-1]
+    body = github.created()[0][-1]  # (the last argument: no label)
     assert body.startswith("**Patches to fix")
     assert "- `recipes/recipes_wasm/up/patches/changed.patch` does not apply\n" in body and "kept.patch" not in body
+
+
+def test_a_pinned_package_gets_no_label(github):
+    (github.root / "variant.yaml").write_text("up:\n  - 1.2\n")
+    github.git("add", ".")
+    github.git("commit", "-q", "-m", "pin")
+    github.bump("up", "up2")
+    pinned, other = github.created()
+    assert pinned[-1].startswith("Pinned in variant.yaml: up. ") and other[-2:] == ["--label", "automerge"]
 
 
 @pytest.mark.parametrize("state", ["OPEN", "MERGED", "CLOSED"])
@@ -153,7 +160,7 @@ def test_one_pull_request_for_a_small_group(github):
     assert github.git("diff", "--name-only", "main", branch).split() == files
     (created,) = github.created()
     for name in ("up", "up2"):
-        assert f"- `recipes/recipes_wasm/{name}` ({name}) 1.2.3 -> 2.0.0\n" in created[-1]
+        assert f"- `recipes/recipes_wasm/{name}` ({name}) 1.2.3 -> 2.0.0\n" in created[7]
     github.assert_back_on_main()
 
     existing(github, branch, "CLOSED")
@@ -165,7 +172,7 @@ def test_one_wave_at_a_time(github, channel):  # noqa: F811
     first = github.bump("up", group_wave=1)
     assert [r["status"] for r in first.values()] == ["opened", "waiting"]
     assert first["up"]["title"] == "g 1.2.3 -> 2.0.0 (1 of 2 recipes)"
-    assert "1 more recipes of the group g follow" in github.created()[0][-1]
+    assert "1 more recipes of the group g follow" in github.created()[0][7]
 
     existing(github, first["up"]["branch"], "OPEN")
     results = github.bump("up", group_wave=1)

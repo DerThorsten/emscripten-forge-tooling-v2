@@ -37,7 +37,7 @@ class Config:
     rattler_build: str
     port: Port | None
     noarch_allowed: list[str]  # packages in wasm folders that may be noarch
-    bot: str | None = None  # login of the account whose version updates `merge-bumps` merges
+    bot: str | None = None  # login of the account that opens version updates and migrations
 
 
 def load(path: Path) -> Config:

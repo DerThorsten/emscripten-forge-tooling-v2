@@ -244,7 +244,10 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
         One recipe of a group stands for the whole group.
     pull_requests
         Open one pull request per recipe, from a branch
-        bump/<package>-<version>, instead of changing the files here. Needs
+        bump/<package>-<version>, instead of changing the files here. It gets
+        the label `automerge` (the repo must have it; see `merge-bumps`)
+        unless a patch does not apply or could not be tried, or a package is
+        pinned in the variant file. Needs
         `gh` and the default branch checked out without changes. A version
         that has a pull request already, also a merged or closed one, is
         skipped. Exits with code 1 if one cannot be opened. A group gets one
@@ -285,7 +288,7 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
         Only these: package names, or folders with recipes (default: all).
     pull_requests
         Open one pull request per ready recipe that raises its build number,
-        with the label `migration` (the repo must have it), from a branch
+        with the labels `migration` and `automerge` (the repo must have them), from a branch
         migrate/<package>-<hash of version and variants>. A branch that has
         one already, also a merged or closed one, is skipped. Closes the ones of `bot`
         (emforge.toml) that are not needed any more. Needs `gh` and the
@@ -307,18 +310,18 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
 
 @app.command(name="merge-bumps")
 def merge_bumps(*, limit: int = 10, common: Common = Common()):
-    """Merge the version updates and migrations of the bot (`bump`, `migrate --pull-requests`) that are green.
+    """Merge the open pull requests with the label `automerge` that are green.
 
-    Looks at the open pull requests from a branch bump/... or migrate/..., oldest first. One
-    is merged (by rebase) if the account `bot` in emforge.toml opened it and
-    made all its commits; it is no draft and has no conflict; its checks
-    succeeded, with one for each wasm platform; its description names no
-    patches to fix; it changes only recipes; no package with a new version is pinned in the
-    variant file or by another recipe that does not allow the new version;
-    and what it needs is on the channel and not updated by another open one.
-    All others are listed with the reason. Make a pull request a draft to
-    keep it from being merged. Needs `gh` and the default branch checked out
-    without changes. Exits with code 1 if GitHub refused a merge.
+    `bump` and `migrate --pull-requests` set the label (`bump` not if a person
+    has to look at it); set it by hand on any other. Oldest first, each becomes one
+    commit. One is merged if it is no draft, not from a fork and has no
+    conflict; all its checks succeeded, with one for each wasm platform; and
+    what it needs is on the channel and not changed by another one with the
+    label. One that the account `bot` in emforge.toml opened also waits if
+    another recipe does not allow the new version. Those that wait are listed
+    with the reason. Remove the label to keep one from being merged. Needs
+    `gh` and the default branch checked out without changes. Exits with code
+    1 if GitHub refused a merge.
 
     Parameters
     ----------
@@ -328,7 +331,7 @@ def merge_bumps(*, limit: int = 10, common: Common = Common()):
     result = api.merge_bumps(limit=limit, config=common.config, dry_run=common.dry_run)
     lines = [f"{'would merge' if common.dry_run else 'merged'}: #{p['number']} {p['title']}" for p in result["merged"]]
     lines += [f"{'failed' if 'failed' in p else 'waiting'}: #{p['number']} {p['title']} ({p['reason']})" for p in result["waiting"]]
-    _emit(common, result, lines or ["no open version updates"])
+    _emit(common, result, lines or ["no open pull request has the label automerge"])
     if any("failed" in p for p in result["waiting"]):
         raise SystemExit(1)
 
