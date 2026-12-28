@@ -333,8 +333,12 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     return [e | opened if e["recipe"] in names else e for e in updated]
 
 
+def _on_linux() -> bool:
+    return sys.platform == "linux"
+
+
 def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missing: int = 200, config=CONFIG, dry_run: bool = False) -> dict:
-    """Find the recipes whose wasm packages are not on our channel, and open pull requests that rebuild them.
+    """Find the recipes whose packages are not on our channel, and open pull requests that rebuild them.
 
     After a pin in the variant file changed, these are the recipes built with
     it. Nothing is remembered: the recipes are rendered and the channel is
@@ -353,7 +357,8 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     need each other share one. It raises the build number, on the branch
     migrate/<package>-<`migrate.key`>. `closed`: open ones of the bot that are
     not needed any more (the packages are there, or the pin or version
-    changed), which are closed.
+    changed), which are closed. Native packages are only known for the platform
+    this runs on; their pull requests are only opened and closed on Linux.
     """
     config, outputs, graph = _load(config, None)
     wanted = set(_package_names(config, outputs, names) or graph)
@@ -375,9 +380,11 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     for output in outputs:
         dirs.setdefault(output.name, set()).add(output.recipe_dir)
     order = build_order(graph, absent, group={name: tuple(sorted(found)) for name, found in dirs.items()})
-    recipes = {}  # recipe folder -> its wasm outputs, if one of them is missing
+    # Native packages differ per machine, so would the branch names: only the one the workflow runs on opens and closes these.
+    native = not pull_requests or _on_linux()
+    recipes = {}  # recipe folder -> its outputs, if one of them is missing
     for recipe_dir in dict.fromkeys(d for together in order for d in together):
-        mine = [o for o in outputs if o.recipe_dir == recipe_dir and o.build_for]
+        mine = [o for o in outputs if o.recipe_dir == recipe_dir and (o.build_for or native)]
         if any((o.platform, _file_name(o)) in files for o in mine):
             recipes[recipe_dir] = mine
     if len(recipes) > max_missing:
@@ -438,7 +445,10 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
             return {"recipes": entries, "closed": []}
 
     closed = []
+    native_dirs = {o.recipe_dir for o in outputs if not o.build_for}
     for old in open_ones:
+        if updates(old, native_dirs) and not native:
+            continue
         if old["headRefName"].startswith("migrate/") and old["headRefName"] not in needed and old["author"]["login"] == config.bot:
             github.close(runner, config.root, old["number"], "Not needed any more: the packages are on the channel, or the pin or the version changed.")
             closed.append({key: old[key] for key in ("number", "title", "url")})

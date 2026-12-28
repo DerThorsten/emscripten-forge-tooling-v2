@@ -130,6 +130,26 @@ def test_a_migration_from_start_to_end(migration, channel):
     assert run(migration) == {}
 
 
+def test_native_recipes_on_linux_only(migration, monkeypatch):
+    folder = migration.root / "recipes/recipes_native/tool"
+    folder.mkdir()
+    (folder / "recipe.yaml").write_text(RECIPE.format(name="tool", kind="host") + "    - zlib\n")
+    add(migration, "user", "zlib", "tool", kind="build")
+    commit(migration, "a native recipe and one that needs it")
+    monkeypatch.setattr(emforge.api, "_on_linux", lambda: True)
+    found = run(migration, "tool", "user", pull_requests=True, dry_run=True)
+    assert {name: r["status"] for name, r in found.items()} == {"tool": "would open", "user": "waiting"}
+    old = as_pull_request(migration, 7, "tool", "migrate/tool-00000000") | {"files": [{"path": "recipes/recipes_native/tool/recipe.yaml"}]}
+    existing(migration, old)
+    config = migration.root / "emforge.toml"
+    assert [p["number"] for p in emforge.migrate(pull_requests=True, dry_run=True, config=config)["closed"]] == [7]
+
+    monkeypatch.setattr(emforge.api, "_on_linux", lambda: False)
+    assert statuses(migration, "tool", "user") == {"tool": "ready", "user": "waiting"}
+    assert statuses(migration, "tool", "user", pull_requests=True, dry_run=True) == {"user": "waiting"}
+    assert emforge.migrate(pull_requests=True, dry_run=True, config=config)["closed"] == []
+
+
 def test_limit_and_dry_run(migration, channel):
     publish(migration, channel, "low")
     add(migration, "low2", "zlib")

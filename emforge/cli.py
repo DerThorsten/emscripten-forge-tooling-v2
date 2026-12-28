@@ -274,10 +274,10 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     """Rebuild what the channel is missing after a pin in the variant file changed.
 
     Renders all recipes and asks the channel for every package file. Lists the
-    wasm recipes with missing packages, in build order: `ready`, or `waiting`
+    recipes with missing packages, in build order: `ready`, or `waiting`
     for packages that are not on the channel or for an open version update of
-    the recipe. Native recipes are left out (`build --missing --platform
-    native`). Run it again after each publish until nothing is missing.
+    the recipe. Of the native packages it only knows those for the platform it
+    runs on. Run it again after each publish until nothing is missing.
 
     Parameters
     ----------
@@ -290,7 +290,8 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
         one already, also a merged or closed one, is skipped. Closes the ones of `bot`
         (emforge.toml) that are not needed any more. Needs `gh` and the
         default branch checked out without changes, with its history.
-        `merge-bumps` merges them when they are green.
+        `merge-bumps` merges them when they are green. Those of native recipes
+        are only opened and closed on Linux.
     limit
         Open at most this many pull requests.
     max_missing

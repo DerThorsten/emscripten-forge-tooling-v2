@@ -161,16 +161,19 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   declines the wave, so the group stops there until a newer version.
   Not done: rebuilding dependents, the pins in the variant file, closing the
   pull request of a version when a newer one is proposed.
-- `migrate` lists the wasm recipes with packages that are not on the channel
+- `migrate` lists the recipes with packages that are not on the channel
   (asked per file, as `status` does; twice, so that a lost answer does not
-  start a rebuild), in build order: `ready` or `waiting`. Native recipes are
-  left out. `--pull-requests` opens one pull request per ready recipe (at
+  start a rebuild), in build order: `ready` or `waiting`. `--pull-requests` opens one pull request per ready recipe (at
   most `--limit`, 10; recipes that need each other share one) that raises the
   build number by 1: a file change, so CI builds and publishes it like any
   other, and the solver prefers the new build. All variants are rebuilt.
   - Branch `migrate/<name>-<hash>`. The hash is of versions and variants, not
     of build numbers or of what is missing: one that was merged but not
     (fully) published is `skipped` with that reason, not opened again.
+  - Native packages are only known for the platform it runs on, and render
+    differently on each, so their pull requests are only opened and closed on
+    Linux. It does not see that only an osx-arm64 package is missing. The
+    raised number rebuilds both platforms.
   - The title names the pins that changed: the recipe is rendered with the
     variant file of the recipe's last commit (needs the git history). The
     JSON in the description is only information, nothing reads it.
