@@ -18,6 +18,7 @@ from .api import (  # noqa: E402  (Error has to exist first)
     lint,
     list_packages,
     merge_bumps,
+    migrate,
     order,
     port_add,
     port_status,

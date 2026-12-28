@@ -26,6 +26,7 @@ from rattler import BuildString, MatchSpec, PackageRecord, Version, VersionSpec
 from . import Error, github, port
 from . import bump as bump_rules
 from . import config as config_module
+from . import migrate as migration
 from .graph import build_graph, build_order, installed
 from .graph import dependents as graph_dependents
 from .lint import lint as lint_rules
@@ -332,10 +333,149 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     return [e | opened if e["recipe"] in names else e for e in updated]
 
 
-def merge_bumps(*, limit: int = 10, config=CONFIG, dry_run: bool = False) -> dict:
-    """Merge (by rebase) the open version updates of the bot that are green.
+def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missing: int = 200, config=CONFIG, dry_run: bool = False) -> dict:
+    """Find the recipes whose wasm packages are not on our channel, and open pull requests that rebuild them.
 
-    Looks at the open pull requests from a branch bump/..., oldest first, and
+    After a pin in the variant file changed, these are the recipes built with
+    it. Nothing is remembered: the recipes are rendered and the channel is
+    asked for every file, as `status` does.
+
+    `recipes` has one entry per such recipe, in build order: its `packages`,
+    the `missing` files and a `status`: ready, waiting (what it needs is not on
+    the channel, or a version update of it is open) or, with `pull_requests`,
+    opened, skipped (its branch has a pull request already, open, merged or
+    closed), unknown (no single build number to raise) or failed (git or
+    GitHub; stops the run), with the `reason`. `names`: only these packages or
+    folders. More than `max_missing` recipes are an error: then the channel
+    may not have answered.
+
+    `pull_requests`: open at most `limit`, one per ready recipe; recipes that
+    need each other share one. It raises the build number, on the branch
+    migrate/<package>-<`migrate.key`>. `closed`: open ones of the bot that are
+    not needed any more (the packages are there, or the pin or version
+    changed), which are closed.
+    """
+    config, outputs, graph = _load(config, None)
+    wanted = set(_package_names(config, outputs, names) or graph)
+    if unknown := sorted(wanted - set(graph)):
+        raise Error(f"error: unknown package(s): {', '.join(unknown)}; run `emforge list` to see all packages")
+    runner = Runner(dry_run)
+    existing, open_ones = {}, []
+    if pull_requests:  # (first: it fails if this cannot work)
+        base = github.default_branch(runner, config.root)
+        existing = github.pull_requests(runner, config.root)
+        open_ones = github.open_bumps(runner, config.root, base)
+
+    files = {(o.platform, _file_name(o)) for o in outputs}
+    for _ in range(2):  # (again for those not found: one lost answer must not start a rebuild)
+        asked = sorted(files)
+        files = {file for file, there in zip(asked, _present(config, asked)) if not there}
+    absent = {o.name for o in outputs if (o.platform, _file_name(o)) in files}
+    dirs = {}
+    for output in outputs:
+        dirs.setdefault(output.name, set()).add(output.recipe_dir)
+    order = build_order(graph, absent, group={name: tuple(sorted(found)) for name, found in dirs.items()})
+    recipes = {}  # recipe folder -> its wasm outputs, if one of them is missing
+    for recipe_dir in dict.fromkeys(d for together in order for d in together):
+        mine = [o for o in outputs if o.recipe_dir == recipe_dir and o.build_for]
+        if any((o.platform, _file_name(o)) in files for o in mine):
+            recipes[recipe_dir] = mine
+    if len(recipes) > max_missing:
+        raise Error(f"error: packages of {len(recipes)} recipes are not on {config.channels[0]}; if that is right, allow it with --max-missing")
+
+    # Recipes that need each other are rebuilt together.
+    waits = {d: installed(graph, {o.name for o in mine}) & absent for d, mine in recipes.items()}
+    needs = nx.DiGraph()
+    needs.add_nodes_from(recipes)
+    needs.add_edges_from((d, other) for d in recipes for name in waits[d] for other in dirs[name] if other in recipes)
+    unit_of = {d: unit for unit in nx.strongly_connected_components(needs) for d in unit}
+    units = []
+    for recipe_dir in recipes:
+        if recipe_dir in unit_of:
+            unit = [d for d in recipes if d in unit_of[recipe_dir]]
+            for member in unit:
+                del unit_of[member]
+            units.append(unit)
+
+    def updates(pull_request, unit):
+        return any((config.root / f["path"]).is_relative_to(d) for f in pull_request["files"] for d in unit)
+
+    entries, needed, opened = [], set(), 0
+    for unit in units:
+        mine = [o for d in unit for o in recipes[d]]
+        own = {o.name for o in mine}
+        name = min(sorted(own), key=len)
+        branch = f"migrate/{name}-{migration.key(mine)}"
+        version_update = next((p for p in open_ones if p["headRefName"].startswith("bump/") and updates(p, unit)), None)
+        # (also with a version update open: that may be declined. Once merged, the branch has another name.)
+        needed.add(branch)
+        if not own & wanted:
+            continue
+        found = [
+            {
+                "recipe": os.path.relpath(d, config.root),
+                "packages": sorted({o.name for o in recipes[d]}),
+                "missing": sorted({f"{o.platform}/{_file_name(o)}" for o in recipes[d]} & {"/".join(f) for f in files}),
+            }
+            for d in unit
+        ]
+        blockers = sorted(set().union(*(waits[d] for d in unit)) - own)
+        result = {"status": "ready"}
+        if version_update:
+            result = {"status": "waiting", "reason": f"#{version_update['number']} updates it to a new version"}
+        elif branch in existing:
+            reason = f"has a pull request already ({existing[branch]})"
+            if existing[branch].endswith(", merged"):
+                reason += ", but its packages are not on the channel: look at the publish run"
+            result = {"status": "skipped", "reason": reason}
+        elif blockers:
+            result = {"status": "waiting", "reason": f"needs packages that are not on the channel yet: {', '.join(blockers)}"}
+        elif pull_requests and opened < limit:
+            result = _migration_pull_request(config, runner, recipes, unit, found, base, branch, name)
+            opened += result["status"] in ("opened", "would open")
+        entries += [entry | result for entry in found]
+        if result["status"] == "failed":
+            return {"recipes": entries, "closed": []}
+
+    closed = []
+    for old in open_ones:
+        if old["headRefName"].startswith("migrate/") and old["headRefName"] not in needed and old["author"]["login"] == config.bot:
+            github.close(runner, config.root, old["number"], "Not needed any more: the packages are on the channel, or the pin or the version changed.")
+            closed.append({key: old[key] for key in ("number", "title", "url")})
+    return {"recipes": entries, "closed": closed}
+
+
+def _migration_pull_request(config, runner: Runner, recipes: dict, unit: list[Path], entries: list[dict], base: str, branch: str, name: str) -> dict:
+    """Raise the build numbers of the recipes of `unit` in one pull request; returns the status."""
+    texts = {d / "recipe.yaml": migration.raise_number((d / "recipe.yaml").read_text()) for d in unit}
+    if odd := [os.path.relpath(path, config.root) for path, text in texts.items() if text is None]:
+        return {"status": "unknown", "reason": f"does not have exactly one build number to raise: {', '.join(odd)}"}
+    pins = {}
+    for recipe_dir in unit:
+        pins |= migration.changed_pins(config, runner, recipes[recipe_dir])
+    title = f"migrate: {name}" + (f" and {len(unit) - 1} more" if len(unit) > 1 else "") + f" ({migration.pins_text(pins) or 'not on the channel'})"
+    data = {"recipes": [e["recipe"] for e in entries], "pins": pins, "missing": [f for e in entries for f in e["missing"]]}
+    body = (
+        "Rebuilds packages that are not on the channel (build number raised by 1):\n\n"
+        + "".join(f"- `{e['recipe']}`: {len(e['missing'])} missing\n" for e in entries)
+        + "\nClose this pull request to leave them out until the pin or the version changes again.\n\n"
+        + f"<details><summary>Details</summary>\n\n```json\n{json.dumps(data, indent=2)}\n```\n\n</details>\n"
+    )
+    result = {"branch": branch, "title": title}
+    try:
+        if not runner.dry_run:
+            for path, text in texts.items():
+                path.write_text(text)
+        github.open_pull_request(runner, config.root, base, branch, list(texts), title, body, label="migration")
+    except Error as error:
+        return result | {"status": "failed", "reason": str(error)}
+    return result | {"status": "would open" if runner.dry_run else "opened"}
+
+
+def merge_bumps(*, limit: int = 10, config=CONFIG, dry_run: bool = False) -> dict:
+    """Merge (by rebase) the open version updates and migrations of the bot that are green.
+
+    Looks at the open pull requests from a branch bump/... or migrate/..., oldest first, and
     merges at most `limit`. `merged` lists them, `waiting` the others, each
     with the `reason` (see `_not_ready`; `failed`: GitHub refused the merge).
     The bot is `bot` in emforge.toml.
@@ -390,7 +530,8 @@ def _not_ready(config, runner: Runner, outputs: list[Output], graph, bump: dict,
         return f"changes more than recipes: {', '.join(outside)}"
     text = config.variant_config.read_text() if config.variant_config.is_file() else ""
     pinned = {key.replace("-", "_") for key in re.findall(r"^([\w.-]+):", text, re.MULTILINE)}
-    if keys := sorted(name for name in bump["names"] if name.replace("-", "_") in pinned):
+    # (a migration keeps the version)
+    if not bump["headRefName"].startswith("migrate/") and (keys := sorted(name for name in bump["names"] if name.replace("-", "_") in pinned)):
         return f"pinned in {config.variant_config.name}: {', '.join(keys)}"
 
     needs = installed(graph, bump["names"])

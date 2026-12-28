@@ -269,15 +269,50 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
         raise SystemExit(1)
 
 
+@app.command
+def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missing: int = 200, common: Common = Common()):
+    """Rebuild what the channel is missing after a pin in the variant file changed.
+
+    Renders all recipes and asks the channel for every package file. Lists the
+    wasm recipes with missing packages, in build order: `ready`, or `waiting`
+    for packages that are not on the channel or for an open version update of
+    the recipe. Native recipes are left out (`build --missing --platform
+    native`). Run it again after each publish until nothing is missing.
+
+    Parameters
+    ----------
+    names
+        Only these: package names, or folders with recipes (default: all).
+    pull_requests
+        Open one pull request per ready recipe that raises its build number,
+        with the label `migration` (the repo must have it), from a branch
+        migrate/<package>-<hash of version and variants>. A branch that has
+        one already, also a merged or closed one, is skipped. Closes the ones of `bot`
+        (emforge.toml) that are not needed any more. Needs `gh` and the
+        default branch checked out without changes, with its history.
+        `merge-bumps` merges them when they are green.
+    limit
+        Open at most this many pull requests.
+    max_missing
+        Stop with an error if more recipes than this have missing packages.
+    """
+    result = api.migrate(*names, pull_requests=pull_requests, limit=limit, max_missing=max_missing, config=common.config, dry_run=common.dry_run)
+    lines = [f"{r['status']}: {r['recipe']}, {len(r['missing'])} missing" + (f" ({r.get('reason') or r.get('title')})" if r.keys() & {"reason", "title"} else "") for r in result["recipes"]]
+    lines += [f"{'would close' if common.dry_run else 'closed'}: #{p['number']} {p['title']}" for p in result["closed"]]
+    _emit(common, result, lines or ["nothing is missing"])
+    if any(r["status"] == "failed" for r in result["recipes"]):
+        raise SystemExit(1)
+
+
 @app.command(name="merge-bumps")
 def merge_bumps(*, limit: int = 10, common: Common = Common()):
-    """Merge the version updates of the bot (`bump --pull-requests`) that are green.
+    """Merge the version updates and migrations of the bot (`bump`, `migrate --pull-requests`) that are green.
 
-    Looks at the open pull requests from a branch bump/..., oldest first. One
+    Looks at the open pull requests from a branch bump/... or migrate/..., oldest first. One
     is merged (by rebase) if the account `bot` in emforge.toml opened it and
     made all its commits; it is no draft and has no conflict; its checks
     succeeded, with one for each wasm platform; its description names no
-    patches to fix; it changes only recipes; no package is pinned in the
+    patches to fix; it changes only recipes; no package with a new version is pinned in the
     variant file or by another recipe that does not allow the new version;
     and what it needs is on the channel and not updated by another open one.
     All others are listed with the reason. Make a pull request a draft to
