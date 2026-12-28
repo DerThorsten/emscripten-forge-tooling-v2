@@ -35,9 +35,9 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
   is done: such a file can be wrong. What exists is asked from the channel
   (per package file, not its index), what should exist is rendered from the
   recipes, and the difference is what is left to do.
-  A migration (planned) is therefore not a thing of its own: it is a change
-  to `variant.yaml` (a new value next to the old one), followed by building
-  what is missing; its progress is that same difference. The one thing the
+  A migration (`migrate`) is therefore not a thing of its own: it is a change
+  to `variant.yaml` (a library's new pin replaces the old one), followed by
+  building what is missing; its progress is that same difference. The one thing the
   channel cannot say is that a build was tried and failed; that is to be
   remembered outside the repos (a tracking issue), not in a state file.
 
@@ -62,7 +62,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`, `merge-bumps`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`, `migrate`, `merge-bumps`,
 `port add`, `port status`, `port update`, `port try`.
 
 - `port add` (so also `port try`) applies the ad-hoc fixes in `FIXES` of
@@ -89,8 +89,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   package that is not on our channel, asked as `status` does; of the named
   packages, or of all without names and `--since`. Each build lists its
   `missing` files. rattler-build builds every variant of a recipe, so it is
-  meant to be used with `--extra=--skip-existing=all`. This is how a
-  migration is built: change `variant.yaml`, then `build --missing`.
+  meant to be used with `--extra=--skip-existing=all`. This is how an added
+  value (a new Python) is built; for a changed pin see `migrate`.
 
 - `bump` updates recipes to the newest released version of their source
   (version, checksums, build number back to 0), looked up at PyPI (only
@@ -161,8 +161,30 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   declines the wave, so the group stops there until a newer version.
   Not done: rebuilding dependents, the pins in the variant file, closing the
   pull request of a version when a newer one is proposed.
+- `migrate` lists the recipes with packages that are not on the channel
+  (asked per file, as `status` does; twice, so that a lost answer does not
+  start a rebuild), in build order: `ready` or `waiting`. `--pull-requests` opens one pull request per ready recipe (at
+  most `--limit`, 10; recipes that need each other share one) that raises the
+  build number by 1: a file change, so CI builds and publishes it like any
+  other, and the solver prefers the new build. All variants are rebuilt.
+  - Branch `migrate/<name>-<hash>`. The hash is of versions and variants, not
+    of build numbers or of what is missing: one that was merged but not
+    (fully) published is `skipped` with that reason, not opened again.
+  - Native packages are only known for the platform it runs on, and render
+    differently on each, so their pull requests are only opened and closed on
+    Linux. It does not see that only an osx-arm64 package is missing. The
+    raised number rebuilds both platforms.
+  - The title names the pins that changed: the recipe is rendered with the
+    variant file of the recipe's last commit (needs the git history). The
+    JSON in the description is only information, nothing reads it.
+  - A version update of the recipe wins: while one is open the recipe waits
+    (and `merge-bumps` takes the newer of two for one recipe).
+  - Open migrations of `bot` that are not needed any more are closed: the
+    packages are there, or the pin or version changed. Not because a version
+    update is open: if that is declined, a closed migration would count as
+    declined too.
 - `merge-bumps` merges (by rebase, at most `--limit`, 10) the open pull
-  requests from `bump/...` branches that are ready, and lists the others as
+  requests from `bump/...` and `migrate/...` branches that are ready, and lists the others as
   `waiting` with the first reason found. A command of its own, not an option
   of `bump`: other arguments, another result, and it looks up no versions.
   The rules (`_not_ready` in `api.py`):
@@ -176,7 +198,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   - no check of the newest commit failed or is running, and one succeeded per
     wasm platform (the platform is in its name). A cancelled `macos` job
     blocks only if a native recipe is changed.
-  - none of its packages is a key of the variant file, and no recipe outside
+  - none of its packages is a key of the variant file (a migration keeps the
+    version, so it may be), and no recipe outside
     the pull request and its update group asks for a version (`specs` of an
     output) that the version now has and the new one has not.
   - what is installed to build and use it (`installed` in `graph.py`: direct
@@ -399,6 +422,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   kept), and takes recipes out again (`port try`). State is `ported.json` in the recipes repo. It only changes files in
   the working tree; it does not commit or open pull requests.
 - `emforge/bump.py`: version updates of one recipe or update group (what `bump` does).
+- `emforge/migrate.py`: raises a recipe's build number and says which pins changed (for `migrate`).
 - `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/verify.py`: rules checked on built packages.
 - `emforge/sizes.py`: extracted size of a package, and the tables of `sizes`.

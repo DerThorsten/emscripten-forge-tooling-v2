@@ -40,13 +40,13 @@ def pull_requests(runner: Runner, root: Path) -> dict[str, str]:
 
 
 def open_bumps(runner: Runner, root: Path, base: str) -> list[dict]:
-    """The open pull requests into `base` from a branch bump/..., oldest first, as `gh` describes them."""
+    """The open pull requests into `base` from a branch bump/... or migrate/..., oldest first, as `gh` describes them."""
     fields = "number,title,url,author,headRefName,headRefOid,isDraft,mergeable,body,files,statusCheckRollup"
     cmd = ["gh", "pr", "list", "--state", "open", "--base", base, "--limit", "1000", "--json", fields]
     for attempt in range(6):
         if attempt:
             time.sleep(5)
-        found = [p for p in json.loads(_read(runner, root, cmd)) if p["headRefName"].startswith("bump/")]
+        found = [p for p in json.loads(_read(runner, root, cmd)) if p["headRefName"].startswith(("bump/", "migrate/"))]
         # (GitHub only finds out whether there is a conflict when asked, and says UNKNOWN until then)
         if all(p["mergeable"] != "UNKNOWN" for p in found):
             break
@@ -76,7 +76,12 @@ def merge(runner: Runner, root: Path, pull_request: dict) -> None:
             time.sleep(10)
 
 
-def open_pull_request(runner: Runner, root: Path, base: str, branch: str, files: list[Path], title: str, body: str) -> None:
+def close(runner: Runner, root: Path, number: int, comment: str) -> None:
+    """Close a pull request; its branch stays."""
+    runner.run(["gh", "pr", "close", str(number), "--comment", comment], cwd=root)
+
+
+def open_pull_request(runner: Runner, root: Path, base: str, branch: str, files: list[Path], title: str, body: str, label: str | None = None) -> None:
     """Move the changes of `files` from the checked out `base` to a new branch and open a pull request for it.
 
     `base` is checked out again at the end, also after an error. A `branch`
@@ -86,6 +91,6 @@ def open_pull_request(runner: Runner, root: Path, base: str, branch: str, files:
         runner.run(["git", "checkout", "--quiet", "-B", branch], cwd=root)
         runner.run(["git", "commit", "--quiet", "-m", title, "--", *files], cwd=root)
         runner.run(["git", "push", "--quiet", "--force", "origin", branch], cwd=root)
-        runner.run(["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body], cwd=root)
+        runner.run(["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body] + (["--label", label] if label else []), cwd=root)
     finally:
         runner.run(["git", "checkout", "--quiet", "--force", base], cwd=root)
