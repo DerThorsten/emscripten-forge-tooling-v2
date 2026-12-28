@@ -216,7 +216,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   each a whole recipe folder under its path in the old repo
   (`prefixed/recipes/recipes_wasm/foo/`). Where one exists, `port add`,
   `port try` and `port status --easy` take it in place of the old repo's
-  (`fixed` says so); the entry in ported.json is the same, so a later
+  (`fixed` says so); the file in `ported/` is the same, so a later
   `port update` sees the fixes as local changes and keeps them. `port try`
   deletes the prefixed folder of a recipe that passed. A prefixed folder of
   a recipe that is not in the old repo, or already ported, is ignored.
@@ -239,7 +239,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   of the others), `not run` (`needs`: a
   package that failed, or one only an old recipe outside the run produces;
   such a recipe is not even added). All but `passed` are taken out again
-  (folder, ported.json entry, the packages its builds wrote, the output
+  (folder, its file in `ported/`, the packages its builds wrote, the output
   index) unless `--keep`. Exits with code 1 if a recipe did not pass, as
   `build --keep-going` does. It does not upload or commit; nothing records
   what failed. `--easy`: only recipes that are ready, in the order
@@ -419,7 +419,9 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
 - `emforge/graph.py`: dependency graph by package name, dependents, build order.
 - `emforge/port.py`: copies recipes from a local checkout of the old repo and
   later merges old-repo changes into them (3-way per file, local changes are
-  kept), and takes recipes out again (`port try`). State is `ported.json` in the recipes repo. It only changes files in
+  kept), and takes recipes out again (`port try`). State is `ported/<folder
+  in the old repo>.json` in the recipes repo: one file per recipe, so that
+  pull requests do not conflict. It only changes files in
   the working tree; it does not commit or open pull requests.
 - `emforge/bump.py`: version updates of one recipe or update group (what `bump` does).
 - `emforge/migrate.py`: raises a recipe's build number and says which pins changed (for `migrate`).

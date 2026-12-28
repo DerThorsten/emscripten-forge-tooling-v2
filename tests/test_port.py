@@ -62,7 +62,7 @@ def emforge(new, *args, check=True):
 def test_add_copies_into_a_nested_folder(repos):
     old, new = repos
     emforge(new, "add", "recipes/recipes_wasm/foo", "--dry-run")
-    assert not (new / "recipes").exists() and not (new / "ported.json").exists()
+    assert not (new / "recipes").exists() and not (new / "ported").exists()
 
     emforge(new, "add", "recipes/recipes_wasm/foo", "--to", "recipes/recipes_wasm/group/foo")
     dest = new / "recipes/recipes_wasm/group/foo"
@@ -80,9 +80,10 @@ def test_add_copies_into_a_nested_folder(repos):
     config.write_text(before)
 
     # ported from a commit the old repo does not have (another branch or fork): listed, not compared
-    ported = json.loads((new / "ported.json").read_text())
-    ported["recipes/recipes_wasm/group/foo"]["commit"] = "0" * 40
-    (new / "ported.json").write_text(json.dumps(ported))
+    ported = new / "ported/recipes/recipes_wasm/foo.json"  # (named after the folder in the old repo)
+    entry = json.loads(ported.read_text())
+    assert entry["dest"] == "recipes/recipes_wasm/group/foo"
+    ported.write_text(json.dumps(entry | {"commit": "0" * 40}))
     status, _ = emforge(new, "status")
     assert status["unknown"] == ["recipes/recipes_wasm/group/foo"] and status["up_to_date"] == 0
 
@@ -227,7 +228,7 @@ def test_try_dry_run_lists_in_build_order(try_repos):
         ("needsbad", "would try", None),
         ("needsfar", "not run", ["far"]),  # far is an old recipe outside this run
     ]
-    assert not (new / "ported.json").exists() and not (new / "recipes").exists()
+    assert not (new / "ported").exists() and not (new / "recipes").exists()
     # --limit: the first ones in build order
     result, _ = emforge(new, "try", "--limit", "2", "--dry-run")
     assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bad", "bar"]
@@ -250,7 +251,7 @@ def test_try_keeps_what_passes(try_repos):
     assert "the fake build of" in bad["builds"][0]["log_tail"][0]
     # only what passed stays
     assert sorted(result["removed"]) == ["recipes/recipes_wasm/" + n for n in ("bad", "bar", "needsbad")]
-    assert list(json.loads((new / "ported.json").read_text())) == ["recipes/recipes_wasm/foo"]
+    assert [p.name for p in (new / "ported/recipes/recipes_wasm").iterdir()] == ["foo.json"]
     assert sorted(p.name for p in (new / "recipes/recipes_wasm").iterdir()) == ["foo"]
     # foo is ported now; --keep keeps what did not pass
     result, _ = emforge(new, "try", "bar", "--keep", check=False)
@@ -282,7 +283,7 @@ def test_try_takes_our_prefixed_version(try_repos):
     dest = new / "recipes/recipes_wasm/foo"
     assert (dest / "fix.patch").read_text() == "a patch\n" and not (dest / "build.sh").exists()
     assert "echo ok" in (dest / "recipe.yaml").read_text() and not ours.exists()
-    assert "commit" in json.loads((new / "ported.json").read_text())["recipes/recipes_wasm/foo"]
+    assert "commit" in json.loads((new / "ported/recipes/recipes_wasm/foo.json").read_text())
 
 
 def test_easy_ranks_ready_and_simple_first(try_repos):
@@ -311,7 +312,7 @@ def test_easy_ranks_ready_and_simple_first(try_repos):
     assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bar", "bad"]
     result, _ = emforge(new, "try", "--offset", "1", "--limit", "2", "--dry-run")  # build order: bad, bar, far, ...
     assert [r["recipe"].split("/")[-1] for r in result["recipes"]] == ["bar", "far"]
-    assert not (new / "ported.json").exists() and not (new / "recipes").exists()
+    assert not (new / "ported").exists() and not (new / "recipes").exists()
 
 
 def test_update_reports_conflicts(repos):

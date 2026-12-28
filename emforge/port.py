@@ -1,7 +1,8 @@
 """Carry recipes, and later fixes to them, over from the old recipes repo.
 
-`ported.json` in the recipes repo records for every ported recipe where it
-came from and at which commit of the old repo. An update merges what changed
+`ported/<folder in the old repo>.json` in the recipes repo records for every
+ported recipe where it is here and at which commit of the old repo it was
+taken (a file each: pull requests do not conflict). An update merges what changed
 in the old repo since that commit into the recipe here (3-way, per file), so
 changes made here are kept.
 """
@@ -19,7 +20,7 @@ from pathlib import Path
 from . import Error
 from .config import Config
 
-PORTED = "ported.json"
+PORTED = "ported"
 
 
 def _config(config: Config):
@@ -34,12 +35,17 @@ def _git(config: Config, *args) -> bytes:
 
 
 def load(config: Config) -> dict:
-    path = config.root / PORTED
-    return json.loads(path.read_text()) if path.is_file() else {}
+    """Recipe folder here -> its `source` (folder in the old repo) and `commit`."""
+    ported, folder = {}, config.root / PORTED
+    for path in sorted(folder.rglob("*.json")):
+        entry = json.loads(path.read_text())
+        ported[entry["dest"]] = {"source": path.relative_to(folder).as_posix().removesuffix(".json"), "commit": entry["commit"]}
+    return ported
 
 
-def _save(config: Config, ported: dict) -> None:
-    (config.root / PORTED).write_text(json.dumps(ported, indent=2, sort_keys=True) + "\n")
+def _record(config: Config, source: str, dest: str, commit: str) -> None:
+    text = json.dumps({"commit": commit, "dest": dest}, indent=2) + "\n"
+    _write(config.root / PORTED / f"{source}.json", text.encode(), False)
 
 
 def _head(config: Config) -> str:
@@ -183,16 +189,15 @@ def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:
             for rel, file in files.items():
                 content = recipe.encode() if rel == "recipe.yaml" else file.read_bytes()
                 _write(config.root / dest / rel, content, os.access(file, os.X_OK))
-            _save(config, ported | {dest: {"source": source, "commit": commit}})
+            _record(config, source, dest, commit)
     return {"dest": dest, "source": source, "commit": commit, "files": sorted(files), "fixed": fixed}
 
 
 def remove(config: Config, dest: str) -> None:
-    """Take a ported recipe back out: delete its folder and its entry in ported.json."""
+    """Take a ported recipe back out: delete its folder and its file in ported/."""
     shutil.rmtree(config.root / dest)
-    ported = load(config)
-    ported.pop(dest, None)
-    _save(config, ported)
+    if entry := load(config).get(dest):
+        (config.root / PORTED / f"{entry['source']}.json").unlink()
 
 
 def export(config: Config, sources: list[str], folder: Path) -> None:
@@ -284,6 +289,5 @@ def update(config: Config, dest: str, dry_run: bool) -> dict:
         else:  # on a conflict this is the file with conflict markers
             _write(target, merged, new_files.get(rel, False))
     if not dry_run:
-        ported[dest]["commit"] = head
-        _save(config, ported)
+        _record(config, source, dest, head)
     return {"dest": dest, "applied": applied, "conflicts": conflicts}
