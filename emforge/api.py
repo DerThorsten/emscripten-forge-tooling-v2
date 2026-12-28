@@ -312,8 +312,12 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     probed = [names[e["recipe"]] for e in outdated if "found_by" in e]
     problems = [f"- `{e['recipe']}/{patch}` does not apply\n" for e in updated for patch in e.get("patches_failed", [])]
     problems += [f"- the patches of `{e['recipe']}` could not be tried: `{' '.join(e['patches_unchecked'].split())}`\n" for e in updated if "patches_unchecked" in e]
+    variants = config.variant_config.read_text() if config.variant_config.is_file() else ""
+    keys = {key.replace("-", "_") for key in re.findall(r"^([\w.-]+):", variants, re.MULTILINE)}
+    pinned = sorted({p for e in outdated for p in e["packages"] if p.replace("-", "_") in keys})
     body = (
         (f"{PATCHES_TO_FIX} (tried on the new source):\n\n{''.join(problems)}\n" if problems else "")
+        + (f"Pinned in {config.variant_config.name}: {', '.join(pinned)}. Set the label `{github.AUTOMERGE}` if this can be merged.\n\n" if pinned else "")
         + "Updates to the newest release (version, checksums, build number 0):\n\n"
         + "".join(f"- `{e['recipe']}` ({', '.join(e['packages'])}) {e['current']} -> {e['version']}" + (f" ({e['reason']})" if "reason" in e else "") + "\n" for e in outdated)
         + (f"\n{waiting} more recipes of the group {group} follow when these packages are on the channel; until then it has both versions.\n" if waiting else "")
@@ -324,8 +328,9 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     opened = {"branch": branch, "title": title}
     try:
         files = [recipes[e["recipe"]][0].recipe_dir / "recipe.yaml" for e in outdated]
-        # (with patches to fix, whoever fixes them sets the label)
-        github.open_pull_request(runner, config.root, base, branch, files, title, body, labels=() if problems else (github.AUTOMERGE,))
+        # (else a person has to look at it, who then sets the label)
+        labels = () if problems or pinned else (github.AUTOMERGE,)
+        github.open_pull_request(runner, config.root, base, branch, files, title, body, labels)
     except Error as error:
         opened |= {"status": "failed", "reason": str(error)}
     else:
@@ -529,14 +534,7 @@ def _not_ready(config, runner: Runner, outputs: list[Output], graph, bump: dict,
         return reason
 
     recipes = {o.recipe_dir: o for o in bump["outputs"]}  # (one output of each)
-    # Nobody looked at one of the bot. In others, whoever set the label did.
     by_bot = bump["author"]["login"] == config.bot
-    if by_bot and not bump["headRefName"].startswith("migrate/"):  # (a migration keeps the version)
-        text = config.variant_config.read_text() if config.variant_config.is_file() else ""
-        pinned = {key.replace("-", "_") for key in re.findall(r"^([\w.-]+):", text, re.MULTILINE)}
-        if keys := sorted(name for name in bump["names"] if name.replace("-", "_") in pinned):
-            return f"pinned in {config.variant_config.name}: {', '.join(keys)}"
-
     needs = installed(graph, bump["names"])
     for other in bumps:
         if other["number"] == bump["number"]:

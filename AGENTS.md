@@ -160,7 +160,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   have several), `<group> <old> -> <new> (10 of 37 recipes)`. Closing it
   declines the wave, so the group stops there until a newer version.
   It gets the label `automerge`, unless its description starts with
-  `PATCHES_TO_FIX`: then whoever fixes them sets the label.
+  `PATCHES_TO_FIX` or a package is a key of the variant file: then a person
+  looks at it and sets the label.
   Not done: rebuilding dependents, the pins in the variant file, closing the
   pull request of a version when a newer one is proposed.
 - `migrate` lists the recipes with packages that are not on the channel
@@ -204,9 +205,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
     dependency): the publish run builds and tests it before the upload.
     A recipe that is not here yet is not in the graph: one that needs a new
     recipe of another pull request gets the label when that is published.
-  - only if `bot` (emforge.toml) opened it, as nobody looked at it: none of
-    its packages is a key of the variant file (a migration keeps the version,
-    so it may be); no recipe outside the pull request and its update group
+  - only if `bot` (emforge.toml) opened it: no recipe outside the pull
+    request and its update group
     asks for a version (`specs` of an output) that the version now has and
     the new one has not; of two for the same recipe only the newer one.
   The commit that was looked at is the one merged (`--match-head-commit`).

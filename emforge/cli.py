@@ -246,7 +246,8 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
         Open one pull request per recipe, from a branch
         bump/<package>-<version>, instead of changing the files here. It gets
         the label `automerge` (the repo must have it; see `merge-bumps`)
-        unless a patch does not apply or could not be tried. Needs
+        unless a patch does not apply or could not be tried, or a package is
+        pinned in the variant file. Needs
         `gh` and the default branch checked out without changes. A version
         that has a pull request already, also a merged or closed one, is
         skipped. Exits with code 1 if one cannot be opened. A group gets one
@@ -311,14 +312,13 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
 def merge_bumps(*, limit: int = 10, common: Common = Common()):
     """Merge the open pull requests with the label `automerge` that are green.
 
-    `bump` and `migrate --pull-requests` set the label (not if patches have to
-    be fixed); set it by hand on any other. Oldest first, each becomes one
+    `bump` and `migrate --pull-requests` set the label (`bump` not if a person
+    has to look at it); set it by hand on any other. Oldest first, each becomes one
     commit. One is merged if it is no draft, not from a fork and has no
     conflict; all its checks succeeded, with one for each wasm platform; and
     what it needs is on the channel and not changed by another one with the
-    label. One that the account `bot` in emforge.toml opened also waits if a
-    package with a new version is pinned in the variant file, or by another
-    recipe that does not allow the new version. Those that wait are listed
+    label. One that the account `bot` in emforge.toml opened also waits if
+    another recipe does not allow the new version. Those that wait are listed
     with the reason. Remove the label to keep one from being merged. Needs
     `gh` and the default branch checked out without changes. Exits with code
     1 if GitHub refused a merge.

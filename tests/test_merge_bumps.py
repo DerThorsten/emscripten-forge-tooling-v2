@@ -68,9 +68,7 @@ def test_green_ones_are_merged(github, bumps):  # noqa: F811
 
 
 def test_one_of_a_person(github, bumps):  # noqa: F811
-    """The label is enough: any branch, any files, also a version that is pinned."""
-    (github.root / "variant.yaml").write_text("up:\n  - 1.2\n")
-    commit(github, "pin")
+    """The label is enough: any branch, any files."""
     files = [{"path": "recipes/recipes_wasm/up/recipe.yaml"}, {"path": "recipes/recipes_wasm/new/recipe.yaml"}, {"path": "variant.yaml"}]
     mine = bumps[0] | {"author": {"login": "somebody"}, "headRefName": "my-branch", "files": files}
     assert merge(github, [mine]) == ([1], {})
@@ -151,13 +149,6 @@ def test_the_rest_of_a_group_may_pin_the_old_version(github, bumps):  # noqa: F8
 def test_a_wider_pin(github, bumps):  # noqa: F811
     append(github, "up2", "requirements:\n  run:\n  - up >=1,<3\n")
     assert merge(github, bumps[:1]) == ([1], {})
-
-
-def test_pinned_in_the_variant_file(github, bumps):  # noqa: F811
-    variants = github.root / "variant.yaml"
-    variants.write_text((variants.read_text() if variants.exists() else "") + "\nup:\n  - 1.2\n")
-    commit(github, "pin")
-    assert merge(github, bumps) == ([2], {1: "pinned in variant.yaml: up"})
 
 
 def test_a_refused_merge(github, bumps, capfd):  # noqa: F811

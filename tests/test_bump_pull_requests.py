@@ -110,6 +110,15 @@ def test_the_pull_request_names_patches_that_do_not_apply(github):
     assert "- `recipes/recipes_wasm/up/patches/changed.patch` does not apply\n" in body and "kept.patch" not in body
 
 
+def test_a_pinned_package_gets_no_label(github):
+    (github.root / "variant.yaml").write_text("up:\n  - 1.2\n")
+    github.git("add", ".")
+    github.git("commit", "-q", "-m", "pin")
+    github.bump("up", "up2")
+    pinned, other = github.created()
+    assert pinned[-1].startswith("Pinned in variant.yaml: up. ") and other[-2:] == ["--label", "automerge"]
+
+
 @pytest.mark.parametrize("state", ["OPEN", "MERGED", "CLOSED"])
 def test_an_existing_pull_request_is_skipped(github, state):
     pull_request = {"number": 7, "state": state, "headRefName": "bump/up-2.0.0", "isCrossRepository": False}
