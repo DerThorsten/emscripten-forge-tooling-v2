@@ -1142,7 +1142,7 @@ def port_try(
     `error` if it does not render; `problems` if `verify` refuses a package
     it built) or not run (`needs`: the packages it needs
     that failed, or that only old recipes outside this run produce). What did
-    not pass is taken out again (folder, ported.json and the packages it
+    not pass is taken out again (folder, its file in ported/ and the packages it
     built), unless `keep`; those are in `removed`. Nothing is uploaded or
     committed. With `dry_run` the status is `would try` and nothing changes.
     """

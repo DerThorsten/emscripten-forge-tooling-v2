@@ -462,7 +462,7 @@ def port_try(
     tests; these are listed to add a test), failed, or not
     run (it needs a package that failed or that only an old recipe outside
     this run produces; that one is named). What did not pass is taken out
-    again: folder, ported.json entry and the packages it built. Nothing is
+    again: folder, its file in ported/ and the packages it built. Nothing is
     uploaded or committed. Exits with code 1 if a recipe did not pass.
     With --dry-run: the recipes it would try, in build order.
 
@@ -507,7 +507,7 @@ def port_try(
     if result["removed"]:
         lines.append(f"taken out again: {len(result['removed'])} recipe(s)")
     if counts.get("passed"):
-        lines.append("next: emforge verify, emforge upload, then commit the passed recipes and ported.json")
+        lines.append("next: emforge verify, emforge upload, then commit the passed recipes and ported/")
     _emit(common, result, lines)
     if not common.dry_run and set(counts) - {"passed"}:
         raise SystemExit(1)
