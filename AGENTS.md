@@ -63,9 +63,9 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 ## What exists
 
 Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`, `migrate`, `automerge`,
-`port add`, `port status`, `port update`, `port try`.
+`port add`, `port status`, `port update`.
 
-- `port add` (so also `port try`) applies the ad-hoc fixes in `FIXES` of
+- `port add` applies the ad-hoc fixes in `FIXES` of
   `emforge/port.py` to the copied `recipe.yaml` and reports each one that
   applied (`fixed`, a reason per fix). A fix is a function: recipe.yaml text
   in, (new text, reason) or None out; adding one is that function, its entry
@@ -83,7 +83,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   host or run dependency of a target-platform package that no recipe of
   ours produces does not solve (py-rattler, channel order of the build) for
   that platform and noarch (`unavailable`). `port update` merges 3-way, so
-  a fix stays (as a local change). `port try --dry-run` lists the fixes too.
+  a fix stays (as a local change).
 
 - `build --missing`: only the recipe builds (recipe and platform) with a
   package that is not on our channel, asked as `status` does; of the named
@@ -211,46 +211,12 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
     the new one has not; of two for the same recipe only the newer one.
   The commit that was looked at is the one merged (`--match-head-commit`).
 
-- `[port] prefixed = "<folder>"` in emforge.toml: a folder in the recipes
-  repo with our fixed versions of old recipes that do not work unchanged,
-  each a whole recipe folder under its path in the old repo
-  (`prefixed/recipes/recipes_wasm/foo/`). Where one exists, `port add`,
-  `port try` and `port status --easy` take it in place of the old repo's
-  (`fixed` says so); the file in `ported/` is the same, so a later
-  `port update` sees the fixes as local changes and keeps them. `port try`
-  deletes the prefixed folder of a recipe that passed. A prefixed folder of
-  a recipe that is not in the old repo, or already ported, is ignored.
-
 - `[port] skip = ["recipes/recipes_wasm/foo"]` in emforge.toml: old recipes
   (their paths in the old repo) that are not wanted here. They are not
-  listed as unported, so `port status`, `port try` and the website leave
-  them out.
-
-- `port try` ports old recipes unchanged and keeps those that work: it
-  renders the unported old recipes from an export of the old repo (so
-  `--dry-run` changes nothing), orders the selected ones (`--limit N`: the
-  first N), adds them as `port add` does and builds them with
-  `build --keep-going`. Per recipe: `passed` (built, every package has
-  tests, so they ran; a `generic-testing` script test counts),
-  `untested` (built, a package has no tests at all; also listed in
-  `untested`, to add a test), `failed`
-  (log, `log_tail`; `error` if it does not render; `problems` if `verify`
-  refuses a package it built, so one bad recipe does not stop the upload
-  of the others), `not run` (`needs`: a
-  package that failed, or one only an old recipe outside the run produces;
-  such a recipe is not even added). All but `passed` are taken out again
-  (folder, its file in `ported/`, the packages its builds wrote, the output
-  index) unless `--keep`. Exits with code 1 if a recipe did not pass, as
-  `build --keep-going` does. It does not upload or commit; nothing records
-  what failed. `--easy`: only recipes that are ready, in the order
-  `port status --easy` ranks them (tested first). `--offset K`: skip the
-  first K of the selection (with or without `--easy`) before `--limit`,
-  wrapping around (K modulo their number); a scheduled run passes run
-  number * limit, so recipes that failed last time (still unported, so
-  first again) do not block every run.
+  listed as unported, so `port status` and the website leave them out.
 
 - `port status --easy` renders the recipes here and the unported old ones
-  (as `port try` does) and ranks the old ones: ready first (every package
+  (from an export of the old repo) and ranks the old ones: ready first (every package
   of ours it needs is produced by a recipe here; else `needs` names what
   only old recipes produce; one that does not render is blocked), then
   those whose packages all have tests (`own_tests`, generic-testing
@@ -419,7 +385,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
 - `emforge/graph.py`: dependency graph by package name, dependents, build order.
 - `emforge/port.py`: copies recipes from a local checkout of the old repo and
   later merges old-repo changes into them (3-way per file, local changes are
-  kept), and takes recipes out again (`port try`). State is `ported/<folder
+  kept). State is `ported/<folder
   in the old repo>.json` in the recipes repo: one file per recipe, so that
   pull requests do not conflict. It only changes files in
   the working tree; it does not commit or open pull requests.

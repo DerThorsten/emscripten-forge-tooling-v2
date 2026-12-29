@@ -22,7 +22,6 @@ class Port:
     source: Path
     ref: str  # git ref in that checkout, e.g. upstream/emscripten-6x
     paths: list[str]  # folders in the old repo that contain recipes
-    prefixed: Path | None = None  # folder here with our fixed versions of old recipes not ported yet
     skip: tuple[str, ...] = ()  # old recipes (their paths in the old repo) that are not to be ported
 
 
@@ -55,7 +54,6 @@ def load(path: Path) -> Config:
             (root / port["source"]).resolve(),
             port.get("ref", "HEAD"),
             port["paths"],
-            (root / port["prefixed"]).resolve() if "prefixed" in port else None,
             tuple(port.get("skip", [])),
         ),
         root=root,

@@ -22,7 +22,6 @@ from .api import (  # noqa: E402  (Error has to exist first)
     order,
     port_add,
     port_status,
-    port_try,
     port_update,
     prune,
     prune_channel,
