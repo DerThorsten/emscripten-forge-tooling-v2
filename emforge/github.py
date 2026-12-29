@@ -11,7 +11,7 @@ from pathlib import Path
 from . import Error
 from .runner import Runner
 
-AUTOMERGE = "automerge"  # the label of pull requests that `merge-bumps` may merge
+AUTOMERGE = "automerge"  # the label of pull requests that `emforge automerge` may merge
 
 
 def _read(runner: Runner, root: Path, cmd: list[str]) -> str:

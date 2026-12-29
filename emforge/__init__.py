@@ -10,6 +10,7 @@ class Error(Exception):
 
 
 from .api import (  # noqa: E402  (Error has to exist first)
+    automerge,
     build,
     bump,
     copy_packages,
@@ -17,7 +18,6 @@ from .api import (  # noqa: E402  (Error has to exist first)
     dependents,
     lint,
     list_packages,
-    merge_bumps,
     migrate,
     order,
     port_add,

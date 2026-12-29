@@ -488,7 +488,7 @@ def _migration_pull_request(config, runner: Runner, recipes: dict, unit: list[Pa
     return result | {"status": "would open" if runner.dry_run else "opened"}
 
 
-def merge_bumps(*, limit: int = 10, config=CONFIG, dry_run: bool = False) -> dict:
+def automerge(*, limit: int = 10, config=CONFIG, dry_run: bool = False) -> dict:
     """Merge (each as one commit) the open pull requests with the label `automerge` that are green.
 
     Oldest first, at most `limit`. `merged` lists them, `waiting` the others

@@ -245,7 +245,7 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
     pull_requests
         Open one pull request per recipe, from a branch
         bump/<package>-<version>, instead of changing the files here. It gets
-        the label `automerge` (the repo must have it; see `merge-bumps`)
+        the label `automerge` (the repo must have it; see `emforge automerge`)
         unless a patch does not apply or could not be tried, or a package is
         pinned in the variant file. Needs
         `gh` and the default branch checked out without changes. A version
@@ -293,7 +293,7 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
         one already, also a merged or closed one, is skipped. Closes the ones of `bot`
         (emforge.toml) that are not needed any more. Needs `gh` and the
         default branch checked out without changes, with its history.
-        `merge-bumps` merges them when they are green. Those of native recipes
+        `emforge automerge` merges them when they are green. Those of native recipes
         are only opened and closed on Linux.
     limit
         Open at most this many pull requests.
@@ -308,8 +308,8 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
         raise SystemExit(1)
 
 
-@app.command(name="merge-bumps")
-def merge_bumps(*, limit: int = 10, common: Common = Common()):
+@app.command
+def automerge(*, limit: int = 10, common: Common = Common()):
     """Merge the open pull requests with the label `automerge` that are green.
 
     `bump` and `migrate --pull-requests` set the label (`bump` not if a person
@@ -328,7 +328,7 @@ def merge_bumps(*, limit: int = 10, common: Common = Common()):
     limit
         Merge at most this many.
     """
-    result = api.merge_bumps(limit=limit, config=common.config, dry_run=common.dry_run)
+    result = api.automerge(limit=limit, config=common.config, dry_run=common.dry_run)
     lines = [f"{'would merge' if common.dry_run else 'merged'}: #{p['number']} {p['title']}" for p in result["merged"]]
     lines += [f"{'failed' if 'failed' in p else 'waiting'}: #{p['number']} {p['title']} ({p['reason']})" for p in result["waiting"]]
     _emit(common, result, lines or ["no open pull request has the label automerge"])

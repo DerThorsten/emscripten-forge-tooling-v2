@@ -62,7 +62,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`, `migrate`, `merge-bumps`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`, `migrate`, `automerge`,
 `port add`, `port status`, `port update`, `port try`.
 
 - `port add` (so also `port try`) applies the ad-hoc fixes in `FIXES` of
@@ -181,12 +181,12 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
     variant file of the recipe's last commit (needs the git history). The
     JSON in the description is only information, nothing reads it.
   - A version update of the recipe wins: while one is open the recipe waits
-    (and `merge-bumps` takes the newer of two for one recipe).
+    (and `automerge` takes the newer of two for one recipe).
   - Open migrations of `bot` that are not needed any more are closed: the
     packages are there, or the pin or version changed. Not because a version
     update is open: if that is declined, a closed migration would count as
     declined too.
-- `merge-bumps` merges (squashed to one commit, at most `--limit`, 10) the
+- `automerge` merges (squashed to one commit, at most `--limit`, 10) the
   open pull requests with the label `automerge` that are ready, and lists the
   others with the label as `waiting` with the first reason found. `bump` and
   `migrate` set the label; people set it on any other pull request, also on
