@@ -11,7 +11,6 @@ import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -153,19 +152,8 @@ def _host_python_version(text: str):
 FIXES = [_host_python, _build_python, _host_python_version]
 
 
-def prefixed(config: Config, source: str) -> Path | None:
-    """The folder with our fixed version of the old recipe `source`, if there is one.
-
-    `prefixed` in [port]: a folder here that has, under the path of the old
-    repo, whole recipe folders of old recipes that do not work unchanged.
-    Such a folder is taken in place of the old repo's.
-    """
-    base = _config(config).prefixed
-    return base / source if base and (base / source / "recipe.yaml").is_file() else None
-
-
 def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:
-    """Copy the recipe folder `source` to `dest` here, with the `FIXES`: our prefixed version if there is one, else the old repo's."""
+    """Copy the recipe folder `source` of the old repo to `dest` here, with the `FIXES`."""
     source = source.strip("/")
     dest = (dest or source).strip("/")
     ported = load(config)
@@ -179,8 +167,7 @@ def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:
         folder = Path(tmp) / source
         files = {str(f.relative_to(folder)): f for f in sorted(folder.rglob("*")) if f.is_file()}
         recipe = files["recipe.yaml"].read_text()
-        ours = prefixed(config, source)
-        fixed = [f"our version in {ours.relative_to(config.root)}"] if ours else []
+        fixed = []
         for fix in FIXES:
             if found := fix(recipe):
                 recipe = found[0]
@@ -193,22 +180,11 @@ def add(config: Config, source: str, dest: str | None, dry_run: bool) -> dict:
     return {"dest": dest, "source": source, "commit": commit, "files": sorted(files), "fixed": fixed}
 
 
-def remove(config: Config, dest: str) -> None:
-    """Take a ported recipe back out: delete its folder and its file in ported/."""
-    shutil.rmtree(config.root / dest)
-    if entry := load(config).get(dest):
-        (config.root / PORTED / f"{entry['source']}.json").unlink()
-
-
 def export(config: Config, sources: list[str], folder: Path) -> None:
-    """Write the recipe folders `sources` of the old repo (at its ref) into `folder`; our prefixed version where there is one."""
+    """Write the recipe folders `sources` of the old repo (at its ref) into `folder`."""
     data = _git(config, "archive", "--format=tar", _head(config), "--", *sources)
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         tar.extractall(folder, filter="data")
-    for source in sources:
-        if ours := prefixed(config, source):
-            shutil.rmtree(folder / source)
-            shutil.copytree(ours, folder / source)
 
 
 def files_info(folder: Path) -> dict:

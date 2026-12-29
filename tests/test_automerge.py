@@ -1,4 +1,4 @@
-"""`merge-bumps` with the real git and the fake `gh` of test_bump_pull_requests.py."""
+"""`automerge` with the real git and the fake `gh` of test_bump_pull_requests.py."""
 
 import json
 
@@ -50,7 +50,7 @@ def append(github, name, text):  # noqa: F811
 def merge(github, bumps, **kwargs):  # noqa: F811
     """The numbers merged, and number -> reason of the others."""
     (github.gh / "existing.json").write_text(json.dumps(bumps))
-    result = emforge.merge_bumps(config=github.root / "emforge.toml", **kwargs)
+    result = emforge.automerge(config=github.root / "emforge.toml", **kwargs)
     return [p["number"] for p in result["merged"]], {p["number"]: p["reason"] for p in result["waiting"]}
 
 
@@ -155,6 +155,6 @@ def test_a_refused_merge(github, bumps, capfd):  # noqa: F811
     merge(github, bumps, dry_run=True)
     (github.gh / "refuse").touch()
     with pytest.raises(SystemExit):
-        cli.app(["merge-bumps", "--json", "--config", str(github.root / "emforge.toml")], exit_on_error=False)
+        cli.app(["automerge", "--json", "--config", str(github.root / "emforge.toml")], exit_on_error=False)
     result = json.loads(capfd.readouterr().out)
     assert result["merged"] == [] and [p["failed"] for p in result["waiting"]] == [True, True]

@@ -4,9 +4,9 @@ import json
 import re
 
 import pytest
+from test_automerge import BOT, commit, job, merge
 from test_bump import repo  # noqa: F401  (fixture)
 from test_bump_pull_requests import github  # noqa: F401
-from test_merge_bumps import BOT, commit, job, merge
 
 import emforge
 from emforge import Error, cli
@@ -207,7 +207,7 @@ def test_a_refused_pull_request(migration, capfd):
     migration.assert_back_on_main()
 
 
-def test_merge_bumps_merges_a_migration(migration, monkeypatch):
+def test_automerge_merges_a_migration(migration, monkeypatch):
     monkeypatch.setattr("emforge.github.time.sleep", lambda seconds: None)
     run(migration, "low", pull_requests=True)
     (migration.root / "variant.yaml").write_text("zlib:\n  - 2\nlow:\n  - 1.0\n")  # (pinned itself; its version stays)
