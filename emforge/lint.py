@@ -36,7 +36,8 @@ def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> l
                 "or add the name to `noarch_allowed` in emforge.toml if it works on every platform",
             )
 
-    # `extra: test-with` names packages of other recipes.
+    # `extra: test-with` names packages of other recipes. Every native recipe
+    # needs it: its own test does not show whether the wasm builds still work.
     producers = defaultdict(set)
     for output in outputs:
         producers[output.name].add(output.recipe_dir)
@@ -44,7 +45,14 @@ def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> l
         names = output.extra.get("test-with") or []
         unknown = [name for name in names if name not in producers]
         own = [name for name in names if output.recipe_dir in producers.get(name, ())]
-        if unknown and all_platforms:
+        if not names and not output.build_for:
+            problem(
+                "test-with",
+                output,
+                f"{output.name} is native and lists no package to test it with; add `extra: test-with: [<package>]` to the recipe, "
+                "a small package that needs it (see `emforge dependents`)",
+            )
+        elif unknown and all_platforms:
             problem("test-with", output, f"`test-with` lists {', '.join(unknown)}, which no recipe produces; run `emforge list` to see all packages")
         elif own:
             problem("test-with", output, f"`test-with` lists {', '.join(own)}, which this recipe itself produces")

@@ -1,3 +1,6 @@
 package:
   name: mytool
   version: "1.0"
+
+extra:
+  test-with: [liba]

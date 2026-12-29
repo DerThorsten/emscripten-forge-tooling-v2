@@ -284,8 +284,12 @@ def test_lint(repo):
     found = {p["package"]: p["message"] for p in json.loads(result.stdout) if p["rule"] == "test-with"}
     assert set(found) == {"typo", "itself"} and "lists nope, nada, which no recipe" in found["typo"]
     # one platform does not know the packages of the others
-    result = subprocess.run(["emforge", "lint", "--json", "--platform", "native", "--config", str(config)], capture_output=True, text=True)
-    assert json.loads(result.stdout) == []
+    native = ["emforge","lint", "--json", "--platform", "native", "--config", str(config)]
+    assert json.loads(subprocess.run(native, capture_output=True, text=True).stdout) == []
+    # a native recipe has to list something
+    add("recipes/recipes_native/untested", "package: {name: untested, version: '1'}\n")
+    (problem,) = json.loads(subprocess.run(native, capture_output=True, text=True).stdout)
+    assert (problem["rule"], problem["package"]) == ("test-with", "untested")
 
 
 def test_upload_dry_run(repo):
