@@ -450,7 +450,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   only the first gets a pull request.
 - `lint` works on recipes, before a build; it has three rules
   (`duplicate-package`, `noarch-in-wasm`, `test-with`: every name is a package
-  of another recipe).
+  of another recipe, and every native recipe lists at least one).
 - `verify` works on the built packages in the output folder, after the build
   and before the upload (`abi-pin`, `abi-flavor`, `abi-version`, `python-abi`,
   `python-build-string`): it reads each `.conda` with the standard library
