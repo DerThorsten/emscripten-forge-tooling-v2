@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 
+from . import pins
 from .config import Config
 from .render import Output
 
@@ -56,6 +57,37 @@ def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> l
             problem("test-with", output, f"`test-with` lists {', '.join(unknown)}, which no recipe produces; run `emforge list` to see all packages")
         elif own:
             problem("test-with", output, f"`test-with` lists {', '.join(own)}, which this recipe itself produces")
+
+    # A migration starts from a pin in the variant file, so everything that ends
+    # up in other packages has one: every static library, and every library or
+    # header package in the `host` of another recipe. Python and R packages are
+    # looked up at runtime. And a pin takes the version we build.
+    pinned = pins.read(config)
+    wasm = [output for output in outputs if output.build_for]
+    used_by = defaultdict(set)
+    versions = defaultdict(set)
+    for output in wasm:
+        versions[output.name].add(output.version)
+        for name in output.requirements["host"]:
+            used_by[name].add(output.recipe_dir)
+    for output in wasm if pinned else []:
+        values = pinned.get(pins.key(output.name))
+        extension = {"python", "r-base"} & set(output.requirements["host"])
+        linked = output.name.endswith("-static") or (used_by[output.name] - {output.recipe_dir} and not extension)
+        if values is None and linked and output.name not in config.no_pin:
+            problem(
+                "pin",
+                output,
+                f"{output.name} {output.version} has no pin in {config.variant_config.name}; add one as wide as it stays compatible "
+                "(1.* or 1.2.*), or list it in `no_pin` in emforge.toml",
+            )
+        elif values and not any(pins.fits(values, version) for version in versions[output.name]):
+            problem(
+                "pin",
+                output,
+                f"{output.name} is pinned to {' and '.join(values)} in {config.variant_config.name}, but we build {output.version}; "
+                "change the pin, then `emforge migrate` finds what has to be rebuilt",
+            )
 
     unique = {(p["rule"], p["package"], p["recipe_dir"]): p for p in problems}
     return sorted(unique.values(), key=lambda p: (p["recipe_dir"], p["rule"], p["package"]))
