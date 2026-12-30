@@ -22,7 +22,7 @@ from zipfile import BadZipFile
 import networkx as nx
 from rattler import BuildString, MatchSpec, PackageRecord, Version, VersionSpec
 
-from . import Error, github, port
+from . import Error, github, pins, port
 from . import bump as bump_rules
 from . import config as config_module
 from . import migrate as migration
@@ -311,12 +311,16 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     probed = [names[e["recipe"]] for e in outdated if "found_by" in e]
     problems = [f"- `{e['recipe']}/{patch}` does not apply\n" for e in updated for patch in e.get("patches_failed", [])]
     problems += [f"- the patches of `{e['recipe']}` could not be tried: `{' '.join(e['patches_unchecked'].split())}`\n" for e in updated if "patches_unchecked" in e]
-    variants = config.variant_config.read_text() if config.variant_config.is_file() else ""
-    keys = {key.replace("-", "_") for key in re.findall(r"^([\w.-]+):", variants, re.MULTILINE)}
-    pinned = sorted({p for e in outdated for p in e["packages"] if p.replace("-", "_") in keys})
+    values = pins.read(config)
+    pinned = sorted({p for e in outdated for p in e["packages"] if (pin := values.get(pins.key(p))) and not pins.fits(pin, e["version"])})
     body = (
         (f"{PATCHES_TO_FIX} (tried on the new source):\n\n{''.join(problems)}\n" if problems else "")
-        + (f"Pinned in {config.variant_config.name}: {', '.join(pinned)}. Set the label `{github.AUTOMERGE}` if this can be merged.\n\n" if pinned else "")
+        + (
+            f"**Does not fit the pin** in {config.variant_config.name}: {', '.join(pinned)}. Change the pin in this pull request (`emforge lint` fails until then) "
+            f"and set the label `{github.AUTOMERGE}`; what is built with it gets its own pull requests afterwards.\n\n"
+            if pinned
+            else ""
+        )
         + "Updates to the newest release (version, checksums, build number 0):\n\n"
         + "".join(f"- `{e['recipe']}` ({', '.join(e['packages'])}) {e['current']} -> {e['version']}" + (f" ({e['reason']})" if "reason" in e else "") + "\n" for e in outdated)
         + (f"\n{waiting} more recipes of the group {group} follow when these packages are on the channel; until then it has both versions.\n" if waiting else "")

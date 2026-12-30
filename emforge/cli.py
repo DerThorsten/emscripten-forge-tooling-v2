@@ -246,8 +246,8 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
         Open one pull request per recipe, from a branch
         bump/<package>-<version>, instead of changing the files here. It gets
         the label `automerge` (the repo must have it; see `emforge automerge`)
-        unless a patch does not apply or could not be tried, or a package is
-        pinned in the variant file. Needs
+        unless a patch does not apply or could not be tried, or the new
+        version does not fit the package's pin in the variant file. Needs
         `gh` and the default branch checked out without changes. A version
         that has a pull request already, also a merged or closed one, is
         skipped. Exits with code 1 if one cannot be opened. A group gets one

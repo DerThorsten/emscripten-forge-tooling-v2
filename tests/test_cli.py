@@ -292,6 +292,37 @@ def test_lint(repo):
     assert (problem["rule"], problem["package"]) == ("test-with", "untested")
 
 
+def test_lint_pins(repo):
+    def add(name, version="1.0", host="", key=None):
+        folder = repo / "recipes/recipes_wasm" / (key or name)
+        folder.mkdir()
+        (folder / "recipe.yaml").write_text(f"package: {{name: {name}, version: '{version}'}}\nrequirements: {{host: [{host}]}}\n")
+
+    def problems():
+        command = ["emforge", "lint", "--json", "--config", str(repo / "emforge.toml")]
+        return {p["package"]: p["message"] for p in json.loads(subprocess.run(command, capture_output=True, text=True).stdout) if p["rule"] == "pin"}
+
+    add("unused-static")
+    add("old-static", "1.4.2")
+    add("two-static", "5.4")
+    add("two-static", "5.5", key="two-static-5.5")
+    add("ext", host="python")  # a Python package, used by the next one
+    add("ext2", host="python, ext")
+    assert problems() == {}  # (without a variant file there are no pins)
+
+    pins = 'liba: [1.*]  # wide\nold-static:\n  # comment\n  - 1.3\ntwo-static:\n  - "5.5.*"\npython:\n  - 3.14.*\n'
+    (repo / "variant.yaml").write_text(pins)
+    found = problems()
+    # libb is in the host of pkgc; pkgc, libb-tests and the Python packages are not linked into anything
+    assert set(found) == {"unused-static", "libb", "old-static"}
+    assert "has no pin" in found["libb"] and "pinned to 1.3 in variant.yaml, but we build 1.4.2" in found["old-static"]
+
+    (repo / "variant.yaml").write_text(pins.replace("1.3", "'>=1.4,<2'") + "libb:\n  - 2.0\n")
+    config = repo / "emforge.toml"
+    config.write_text('no_pin = ["unused-static"]\n' + config.read_text())
+    assert problems() == {}
+
+
 def test_upload_dry_run(repo):
     package = repo / "output" / "emscripten-wasm32" / "liba-1.0-h_0.conda"
     package.parent.mkdir(parents=True)
