@@ -41,9 +41,10 @@ def value(version: str, keeps: int | None = None) -> str:
 
     `*` if the version is not made of numbers (a commit): nothing to keep.
     """
-    parts = version.split(".")
+    # (0.1_3 of an R package: 0.1; not the 31 of the commit 31c1ad3)
+    parts = [m[1] if (m := re.fullmatch(r"(\d+)(_.*)?", part)) else "" for part in version.split(".")]
     keeps = keeps or (2 if parts[0] == "0" else 1)
-    if not all(part.isdigit() for part in parts[:keeps]):
+    if not all(parts[:keeps]):
         return "*"
     return ".".join(parts[:keeps]) + ".*"
 

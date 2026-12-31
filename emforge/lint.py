@@ -80,8 +80,10 @@ def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> l
     # exports keep as many version parts as the pin.
     for output in outputs:
         for name, bound in sorted(output.bounds.items()) if output.build_for else ():
-            keeps = pins.width(pinned.get(pins.key(name), []))
-            if keeps and re.fullmatch(r"x(\.x)*", bound or "") and len(bound.split(".")) != keeps:
+            values = pinned.get(pins.key(name), [])
+            keeps = pins.width(values)
+            # (several values are a build per value, like r-base: each is one exact version)
+            if len(values) == 1 and keeps and re.fullmatch(r"x(\.x)*", bound or "") and len(bound.split(".")) != keeps:
                 problem(
                     "pin-width",
                     output,

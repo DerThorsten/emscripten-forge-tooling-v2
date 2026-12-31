@@ -322,11 +322,23 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     the recipe. Of the native packages it only knows those for the platform it
     runs on. Run it again after each publish until nothing is missing.
 
+    A migration file rebuilds what a pin does not reach: `migrations/<any
+    name>.yaml` with the lines `package: <name>` and `date: <YYYY-MM-DD, or
+    with a time; UTC>`. A package on the channel counts as missing if it was
+    built before that date and has the code of the named package inside: it
+    needs it (build, host or run), or needs a static or header-only package
+    (the lists of emforge.toml) that does, through any number of those. Add
+    one after changing a package without a new version (a patch, other
+    flags), or after a new pin, which alone only reaches what names the
+    package. `blocked` recipes require a version the package no longer has;
+    they are not rebuilt. When nothing is left the file is `finished`.
+
     Parameters
     ----------
     names
         Only these: package names, or folders with recipes (default: all).
     pull_requests
+        Also open one that deletes each finished migration file.
         Open one pull request per ready recipe that raises its build number,
         with the labels `migration` and `automerge` (the repo must have them), from a branch
         migrate/<package>-<hash of version and variants>. A branch that has
@@ -343,8 +355,11 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     result = api.migrate(*names, pull_requests=pull_requests, limit=limit, max_missing=max_missing, config=common.config, dry_run=common.dry_run)
     lines = [f"{r['status']}: {r['recipe']}, {len(r['missing'])} missing" + (f" ({r.get('reason') or r.get('title')})" if r.keys() & {"reason", "title"} else "") for r in result["recipes"]]
     lines += [f"{'would close' if common.dry_run else 'closed'}: #{p['number']} {p['title']}" for p in result["closed"]]
+    for m in result["migrations"]:
+        lines.append(f"migration {m['file']} ({m['package']}, {m['date']}): {m['status']}, {len(m['stale'])} recipe(s) left" + (f" ({m['reason']})" if "reason" in m else ""))
+        lines += [f"  blocked: {b['recipe']} requires {b['requires']}" for b in m["blocked"]]
     _emit(common, result, lines or ["nothing is missing"])
-    if any(r["status"] == "failed" for r in result["recipes"]):
+    if any(r["status"] == "failed" for r in result["recipes"] + result["migrations"]):
         raise SystemExit(1)
 
 

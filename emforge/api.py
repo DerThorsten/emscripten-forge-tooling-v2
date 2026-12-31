@@ -433,7 +433,10 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     for _ in range(2):  # (again for those not found: one lost answer must not start a rebuild)
         asked = sorted(files)
         files = {file for file, there in zip(asked, _present(config, asked)) if not there}
-    absent = {o.name for o in outputs if (o.platform, _file_name(o)) in files}
+    # What a migration file asks to rebuild is treated as if it was not there.
+    migrations, stale = _stale(config, outputs, files)
+    files |= set(stale)
+    absent ={o.name for o in outputs if (o.platform, _file_name(o)) in files}
     dirs = {}
     for output in outputs:
         dirs.setdefault(output.name, set()).add(output.recipe_dir)
@@ -470,7 +473,8 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
         mine = [o for d in unit for o in recipes[d]]
         own = {o.name for o in mine}
         name = min(sorted(own), key=len)
-        branch = f"migrate/{name}-{migration.key(mine)}"
+        reasons = {m.file: m for o in mine for m in stale.get((o.platform, _file_name(o)), ())}
+        branch = f"migrate/{name}-{migration.key(mine, list(reasons.values()))}"
         version_update = next((p for p in open_ones if p["headRefName"].startswith("bump/") and updates(p, unit)), None)
         # (also with a version update open: that may be declined. Once merged, the branch has another name.)
         needed.add(branch)
@@ -482,6 +486,7 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
                 "packages": sorted({o.name for o in recipes[d]}),
                 "missing": sorted({f"{o.platform}/{_file_name(o)}" for o in recipes[d]} & {"/".join(f) for f in files}),
             }
+            | ({"migrations": sorted(m.package for m in reasons.values())} if reasons else {})
             for d in unit
         ]
         blockers = sorted(set().union(*(waits[d] for d in unit)) - own)
@@ -500,7 +505,25 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
             opened += result["status"] in ("opened", "would open")
         entries += [entry | result for entry in found]
         if result["status"] == "failed":
-            return {"recipes": entries, "closed": []}
+            return {"recipes": entries, "closed": [], "migrations": migrations}
+
+    # A finished migration file is deleted, by a pull request of its own.
+    for entry in migrations if pull_requests else []:
+        file = config.root / entry["file"]
+        branch = f"migrate/done-{file.stem}-{hashlib.sha256((entry['package'] + entry['date']).encode()).hexdigest()[:8]}"
+        if entry["status"] == "finished":
+            needed.add(branch)
+        if entry["status"] == "finished" and branch not in existing:
+            title = f"migration of {entry['package']} is finished"
+            body = f"Everything built with {entry['package']} is newer than {entry['date']}. Deletes `{entry['file']}`."
+            try:
+                if not runner.dry_run:
+                    file.unlink()
+                github.open_pull_request(runner, config.root, base, branch, [file], title, body, labels=("migration", github.AUTOMERGE))
+            except Error as error:
+                entry |= {"status": "failed", "reason": str(error)}
+                break
+            entry["status"] = "would delete" if runner.dry_run else "deleted"
 
     closed = []
     native_dirs = {o.recipe_dir for o in outputs if not o.build_for}
@@ -510,7 +533,55 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
         if old["headRefName"].startswith("migrate/") and old["headRefName"] not in needed and old["author"]["login"] == config.bot:
             github.close(runner, config.root, old["number"], "Not needed any more: the packages are on the channel, or the pin or the version changed.")
             closed.append({key: old[key] for key in ("number", "title", "url")})
-    return {"recipes": entries, "closed": closed}
+    return {"recipes": entries, "closed": closed, "migrations": migrations}
+
+
+def _stale(config, outputs: list[Output], missing: set) -> tuple[list[dict], dict]:
+    """What the migration files of the repo ask to rebuild.
+
+    Returns one entry per migration file, and the files on the channel that are
+    older than a migration they are part of (file -> its migrations). A
+    migration is `finished` when none is older and none is `missing`.
+    `blocked`: recipes whose own requirement does not take the newest version
+    of the package (`lua-static <=5.4.9`); a rebuild would change nothing.
+    """
+    migrations = migration.read(config)
+    indexes = {}
+    entries, stale = [], {}
+    for found in migrations:
+        versions = [Version(o.version) for o in outputs if o.name == found.package]
+        if not versions:
+            raise Error(f"error: {found.file} names {found.package}, which no recipe produces; delete the file or correct the name")
+        names = linked.consumers(config, outputs, found.package)
+        blocked, old, open_ones = {}, set(), set()
+        for output in outputs:
+            if output.name not in names:
+                continue
+            specs = [s for s in output.specs if s.split()[0] == found.package and not VersionSpec(s.split()[1]).matches(max(versions))]
+            file = (output.platform, _file_name(output))
+            if specs:
+                blocked[os.path.relpath(output.recipe_dir, config.root)] = specs[0]
+            elif file in missing:
+                open_ones.add(output.recipe_dir)
+            else:
+                if output.platform not in indexes:
+                    indexes[output.platform] = _index_files(_channel_index(config, output.platform))
+                # (not in the index yet: just uploaded)
+                built = indexes[output.platform].get(file[1], {}).get("timestamp")
+                if built is not None and built / 1000 < found.date.timestamp():
+                    old.add(output.recipe_dir)
+                    stale.setdefault(file, []).append(found)
+        entries.append(
+            {
+                "file": os.path.relpath(found.file, config.root),
+                "package": found.package,
+                "date": found.date.isoformat(),
+                "stale": sorted(os.path.relpath(d, config.root) for d in old | open_ones),
+                "blocked": [{"recipe": recipe, "requires": spec} for recipe, spec in sorted(blocked.items())],
+                "status": "running" if old | open_ones else "finished",
+            }
+        )
+    return entries, stale
 
 
 def _migration_pull_request(config, runner: Runner, recipes: dict, unit: list[Path], entries: list[dict], base: str, branch: str, name: str) -> dict:
@@ -521,10 +592,12 @@ def _migration_pull_request(config, runner: Runner, recipes: dict, unit: list[Pa
     pins = {}
     for recipe_dir in unit:
         pins |= migration.changed_pins(config, runner, recipes[recipe_dir])
-    title = f"migrate: {name}" + (f" and {len(unit) - 1} more" if len(unit) > 1 else "") + f" ({migration.pins_text(pins) or 'not on the channel'})"
-    data = {"recipes": [e["recipe"] for e in entries], "pins": pins, "missing": [f for e in entries for f in e["missing"]]}
+    migrations = sorted({name for e in entries for name in e.get("migrations", ())})
+    why = migration.pins_text(pins) or (f"migration of {', '.join(migrations)}" if migrations else "not on the channel")
+    title = f"migrate: {name}" + (f" and {len(unit) - 1} more" if len(unit) > 1 else "") + f" ({why})"
+    data = {"recipes": [e["recipe"] for e in entries], "pins": pins, "migrations": migrations, "missing": [f for e in entries for f in e["missing"]]}
     body = (
-        "Rebuilds packages that are not on the channel (build number raised by 1):\n\n"
+        "Rebuilds packages that are not on the channel, or older than a migration file (build number raised by 1):\n\n"
         + "".join(f"- `{e['recipe']}`: {len(e['missing'])} missing\n" for e in entries)
         + "\nClose this pull request to leave them out until the pin or the version changes again.\n\n"
         + f"<details><summary>Details</summary>\n\n```json\n{json.dumps(data, indent=2)}\n```\n\n</details>\n"

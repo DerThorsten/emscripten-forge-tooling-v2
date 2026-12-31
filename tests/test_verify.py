@@ -64,10 +64,13 @@ def test_a_python_package_is_pinned_to_its_python():
 def test_static_and_header_only_packages_are_listed_and_named():
     archive, header = ["lib/libfoo.a"], ["include/foo.h", "lib/cmake/foo.cmake", "share/doc/foo.md"]
     assert rules(package(depends=[ABI], files=archive), package("headers", files=header), package("meta-static")) == []
-    # a Python package with a static library inside is listed, but keeps its name
+    # a static library inside a Python package does not count; one inside an R package does, and it keeps its name
     inside = ["lib/python3.14/site-packages/h3/libh3.a"]
-    assert rules(package("h3-py", "py314h1_0", depends=[ABI, PY314], files=inside)) == []
-    assert rules(package("h3", "py314h1_0", depends=[ABI, PY314], files=inside)) == ["code-list"]
+    assert rules(package("h3", "py314h1_0", depends=[ABI, PY314], files=inside)) == []
+    assert rules(package("h3-py", "py314h1_0", depends=[ABI, PY314], files=inside)) == ["code-list"]
+    assert rules(package("r-hts", depends=[ABI], files=["lib/R/library/Rhtslib/usrlib/libhts.a"]), static=("r-hts",)) == []
+    assert rules(package("qepcad", depends=[ABI], files=["lib/qepcad.a"])) == ["code-list", "static-name"]
+    assert rules(package("lie", depends=[ABI], files=["share/lie/INFO.a"])) == []
     # the plain name is for a shared build
     assert rules(package("foo", depends=[ABI], files=archive)) == ["code-list", "static-name"]
     assert rules(package("foo", depends=[ABI], files=archive), static=("foo",)) == ["static-name"]

@@ -37,7 +37,11 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
   recipes, and the difference is what is left to do.
   A migration (`migrate`) is therefore not a thing of its own: it is a change
   to `variant.yaml` (a library's new pin replaces the old one), followed by
-  building what is missing; its progress is that same difference. The one thing the
+  building what is missing; its progress is that same difference. A migration
+  file (`migrations/*.yaml`: a package and a date) is not state either: it is
+  a rule, "what has this package's code inside and was built before this date
+  is missing", and what is left of it is read from the build times on the
+  channel. The one thing the
   channel cannot say is that a build was tried and failed; that is to be
   remembered outside the repos (a tracking issue), not in a state file.
 
@@ -192,7 +196,22 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   most `--limit`, 10; recipes that need each other share one) that raises the
   build number by 1: a file change, so CI builds and publishes it like any
   other, and the solver prefers the new build. All variants are rebuilt.
-  - Branch `migrate/<name>-<hash>`. The hash is of versions and variants, not
+  - Migration files: `migrations/<any name>.yaml` with `package: <name>` and
+    `date: <ISO date or time, UTC>` (read with a regular expression). A file
+    on the channel that was built before the date (the `timestamp` in the
+    channel's index; a file not in the index yet is new) counts as missing if
+    its package is a consumer of the named one: `linked.consumers`, what needs
+    it in build, host or run, and on through the consumers that are in
+    `static` or `header_only` of emforge.toml, stopping at the first that is
+    not (zlib-static -> libpng-static -> pillow, not matplotlib). The rest is
+    as for a pin: build order, waiting, pull requests. The result has
+    `migrations`: per file the recipes left (`stale`), the `blocked` ones
+    (their own requirement does not take the newest version of the package;
+    not rebuilt) and `status` running or finished. `--pull-requests` opens
+    one that deletes a finished file (branch `migrate/done-<file>-<hash>`).
+    The package of the file itself is not rebuilt: whoever changed it did.
+  - Branch `migrate/<name>-<hash>`. The hash is of versions, variants and the
+    migration files it is rebuilt for, not
     of build numbers or of what is missing: one that was merged but not
     (fully) published is `skipped` with that reason, not opened again.
   - Native packages are only known for the platform it runs on, and render
@@ -458,7 +477,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   and before the upload (`abi-pin`, `abi-flavor`, `abi-version`, `python-abi`,
   `python-build-string`; `static-name`: a wasm package with `.a` files in
   `lib/`, outside a Python or R package, is named `-static`, so the plain name
-  is left to a shared build; `code-list`: a wasm or noarch package with a `lib*.a` file
+  is left to a shared build; `code-list`: a wasm or noarch package with a `.a` file in `lib/` or a
+  `lib*.a` anywhere, outside a Python package (numpy's `libnpymath.a`),
   is in `static`, one with headers and no `.so`, `.wasm`, Python or R files is
   in `header_only`, and a listed package has such files or none;
   `license-installed`: above): it reads
