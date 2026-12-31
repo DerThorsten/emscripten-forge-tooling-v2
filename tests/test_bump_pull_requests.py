@@ -110,13 +110,15 @@ def test_the_pull_request_names_patches_that_do_not_apply(github):
     assert "- `recipes/recipes_wasm/up/patches/changed.patch` does not apply\n" in body and "kept.patch" not in body
 
 
-def test_a_version_that_does_not_fit_the_pin_gets_no_label(github):
+def test_a_version_newer_than_the_pin_is_named(github):
     (github.root / "variant.yaml").write_text("up:\n  - 1.2\nup2:\n  - '>=1,<3'\n")
     github.git("add", ".")
     github.git("commit", "-q", "-m", "pin")
     github.bump("up", "up2")
     pinned, other = github.created()
-    assert pinned[-1].startswith("**Does not fit the pin** in variant.yaml: up. ") and other[-2:] == ["--label", "automerge"]
+    # (published first: it is merged like any other, the pin follows)
+    assert "**Newer than the pin** in variant.yaml: up. " in " ".join(pinned) and pinned[-2:] == other[-2:] == ["--label", "automerge"]
+    assert "Newer than the pin" not in " ".join(other)
 
 
 @pytest.mark.parametrize("state", ["OPEN", "MERGED", "CLOSED"])

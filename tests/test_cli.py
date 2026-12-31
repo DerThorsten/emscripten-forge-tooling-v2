@@ -302,25 +302,29 @@ def test_lint_pins(repo):
         command = ["emforge", "lint", "--json", "--config", str(repo / "emforge.toml")]
         return {p["package"]: p["message"] for p in json.loads(subprocess.run(command, capture_output=True, text=True).stdout) if p["rule"] == "pin"}
 
-    add("unused-static")
     add("old-static", "1.4.2")
     add("two-static", "5.4")
     add("two-static", "5.5", key="two-static-5.5")
-    add("ext", host="python")  # a Python package, used by the next one
-    add("ext2", host="python, ext")
-    assert problems() == {}  # (without a variant file there are no pins)
+    add("ext", host="python")
+    before = problems()
+    assert before == {}  # (without a variant file there are no pins)
 
+    # a pin may be behind the version we build (old-static): published first, migrated later
     pins = 'liba: [1.*]  # wide\nold-static:\n  # comment\n  - 1.3\ntwo-static:\n  - "5.5.*"\npython:\n  - 3.14.*\n'
     (repo / "variant.yaml").write_text(pins)
     found = problems()
-    # libb is in the host of pkgc; pkgc, libb-tests and the Python packages are not linked into anything
-    assert set(found) == {"unused-static", "libb", "old-static"}
-    assert "has no pin" in found["libb"] and "pinned to 1.3 in variant.yaml, but we build 1.4.2" in found["old-static"]
+    assert "ext" in found and "has no pin" in found["ext"] and not {"liba", "old-static", "two-static"} & set(found)
 
-    (repo / "variant.yaml").write_text(pins.replace("1.3", "'>=1.4,<2'") + "libb:\n  - 2.0\n")
-    config = repo / "emforge.toml"
-    config.write_text('no_pin = ["unused-static"]\n' + config.read_text())
+    (repo / "variant.yaml").write_text(pins + "".join(f"{name}: ['*']\n" for name in found))
     assert problems() == {}
+
+
+def test_lint_code_lists(repo):
+    config = repo / "emforge.toml"
+    config.write_text('static = ["liba", "gone-static"]\nheader_only = ["nope"]\n' + config.read_text())
+    command = ["emforge", "lint", "--json", "--config", str(config)]
+    found = [p["package"] for p in json.loads(subprocess.run(command, capture_output=True, text=True).stdout) if p["rule"] == "code-list"]
+    assert found == ["gone-static", "nope"]
 
 
 def test_upload_dry_run(repo):

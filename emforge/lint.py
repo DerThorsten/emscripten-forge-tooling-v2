@@ -58,36 +58,22 @@ def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> l
         elif own:
             problem("test-with", output, f"`test-with` lists {', '.join(own)}, which this recipe itself produces")
 
-    # A migration starts from a pin in the variant file, so everything that ends
-    # up in other packages has one: every static library, and every library or
-    # header package in the `host` of another recipe. Python and R packages are
-    # looked up at runtime. And a pin takes the version we build.
+    # A migration starts from a pin in the variant file, so every wasm package
+    # has one. The pin may be behind the version we build: a new version is
+    # published first, and what uses it follows when the pin changes.
     pinned = pins.read(config)
-    wasm = [output for output in outputs if output.build_for]
-    used_by = defaultdict(set)
-    versions = defaultdict(set)
-    for output in wasm:
-        versions[output.name].add(output.version)
-        for name in output.requirements["host"]:
-            used_by[name].add(output.recipe_dir)
-    for output in wasm if pinned else []:
-        values = pinned.get(pins.key(output.name))
-        extension = {"python", "r-base"} & set(output.requirements["host"])
-        linked = output.name.endswith("-static") or (used_by[output.name] - {output.recipe_dir} and not extension)
-        if values is None and linked and output.name not in config.no_pin:
+    for output in outputs if pinned else []:
+        if output.build_for and pins.key(output.name) not in pinned:
             problem(
                 "pin",
                 output,
-                f"{output.name} {output.version} has no pin in {config.variant_config.name}; add one as wide as it stays compatible "
-                "(1.* or 1.2.*), or list it in `no_pin` in emforge.toml",
+                f"{output.name} {output.version} has no pin in {config.variant_config.name}; add one as wide as it stays compatible (1.* or 1.2.*)",
             )
-        elif values and not any(pins.fits(values, version) for version in versions[output.name]):
-            problem(
-                "pin",
-                output,
-                f"{output.name} is pinned to {' and '.join(values)} in {config.variant_config.name}, but we build {output.version}; "
-                "change the pin, then `emforge migrate` finds what has to be rebuilt",
-            )
+
+    # The lists of packages whose code ends up in others only name packages
+    # that exist (`verify` checks them against the files of each built one).
+    for name in sorted({*config.static, *config.header_only} - set(producers)) if all_platforms else []:
+        problems.append({"rule": "code-list", "package": name, "recipe_dir": str(config.root), "message": f"{name} is in `static` or `header_only` in emforge.toml, but no recipe produces it"})
 
     unique = {(p["rule"], p["package"], p["recipe_dir"]): p for p in problems}
     return sorted(unique.values(), key=lambda p: (p["recipe_dir"], p["rule"], p["package"]))
