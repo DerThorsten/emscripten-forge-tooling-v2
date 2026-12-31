@@ -246,8 +246,8 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
         Open one pull request per recipe, from a branch
         bump/<package>-<version>, instead of changing the files here. It gets
         the label `automerge` (the repo must have it; see `emforge automerge`)
-        unless a patch does not apply or could not be tried, or the new
-        version does not fit the package's pin in the variant file. Needs
+        unless a patch does not apply or could not be tried. A version newer
+        than the package's pin in the variant file is named in the text. Needs
         `gh` and the default branch checked out without changes. A version
         that has a pull request already, also a merged or closed one, is
         skipped. Exits with code 1 if one cannot be opened. A group gets one
@@ -351,8 +351,10 @@ def verify(common: Common = Common()):
     """Check the built packages in the output folder; exits with code 1 if a rule is broken.
 
     Do build string and dependencies say what a package was built against
-    (emscripten ABI and flavor, Python version)? Run it after `build` and
-    before `upload`.
+    (emscripten ABI and flavor, Python version)? Is a package with static
+    libraries named `-static`, and are it and the header-only packages in
+    the lists `static` and `header_only` of emforge.toml? Run it after
+    `build` and before `upload`.
     """
     result = api.verify(config=common.config)
     lines = [f"{p['package']}: [{p['rule']}] {p['message']}" for p in result["problems"]]

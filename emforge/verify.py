@@ -26,9 +26,21 @@ COMPILED = (".so", ".a", ".o", ".wasm")  # endings of compiled files
 ABI_PIN = re.compile(r"emscripten-abi ==(\S+) (nothreads|pthreads)_\*")
 
 
-def verify(packages: dict[str, dict]) -> list[dict]:
-    """The problems of built packages (file name -> `read_package`); each names its rule."""
+def kind(files: list[str]) -> str | None:
+    """Does the code of a package end up inside what is built with it? `static`, `header_only` or None."""
+    if any(re.search(r"(^|/)lib[^/]*\.a$", f) for f in files):
+        return "static"
+    own = any(f.endswith((".so", ".wasm")) or "/site-packages/" in f or f.startswith("lib/R/") for f in files)
+    return "header_only" if not own and any(f.startswith("include/") for f in files) else None
+
+
+def verify(packages: dict[str, dict], static: tuple[str, ...] = (), header_only: tuple[str, ...] = ()) -> list[dict]:
+    """The problems of built packages (file name -> `read_package`); each names its rule.
+
+    `static`, `header_only`: the lists of emforge.toml.
+    """
     problems = []
+    listed = dict.fromkeys(header_only, "header_only") | dict.fromkeys(static, "static")
 
     def problem(rule, file, message):
         problems.append({"rule": rule, "package": file, "message": message})
@@ -71,8 +83,25 @@ def verify(packages: dict[str, dict]) -> list[dict]:
         # (run exports are not transitive: `python-dev` in host must export
         # python_abi itself). What makes a package a Python package is where
         # it installs, not what its requirements say.
+        if not wasm and package["subdir"] != "noarch":
+            continue
+
+        # A static library is copied into what is linked with it, a header-only
+        # package compiled into it. emforge.toml lists both, for rebuilds and
+        # licenses. The name `-static` leaves the plain name to a shared build.
+        # (A package without files only requires others: it may be listed.
+        # Native packages are not looked at: compilers have their own.)
+        is_kind, is_listed = kind(files), listed.get(name)
+        archives = [f for f in files if re.match(r"lib/(?!python|R/).*\.a$", f)]  # (not those inside a Python or R package)
+        if archives and not name.endswith("-static"):
+            problem("static-name", file, f"has static libraries (e.g. {archives[0]}) but is not named {name}-static; rename it, or split them off into an output of that name")
+        if is_kind and is_kind != is_listed:
+            problem("code-list", file, f"is {is_kind.replace('_', '-')} by its files; add {name} to `{is_kind}` in emforge.toml")
+        elif is_listed and not is_kind and files:
+            problem("code-list", file, f"is in `{is_listed}` in emforge.toml but its files do not say so; take {name} out of the list")
         if not wasm:
             continue
+
         installed_for = {m[1] for f in files if (m := re.match(r"lib/python(\d\.\d+)/site-packages/", f))}
         named = {f"{m[1]}.{m[2]}" for m in re.finditer(r"(?:py|cp)(\d)(\d+)", build)}
         for version in sorted(installed_for):

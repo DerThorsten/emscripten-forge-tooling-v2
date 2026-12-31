@@ -316,8 +316,8 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     body = (
         (f"{PATCHES_TO_FIX} (tried on the new source):\n\n{''.join(problems)}\n" if problems else "")
         + (
-            f"**Does not fit the pin** in {config.variant_config.name}: {', '.join(pinned)}. Change the pin in this pull request (`emforge lint` fails until then) "
-            f"and set the label `{github.AUTOMERGE}`; what is built with it gets its own pull requests afterwards.\n\n"
+            f"**Newer than the pin** in {config.variant_config.name}: {', '.join(pinned)}. The new version is published next to the old one; "
+            "what is built with it keeps the old one until the pin changes.\n\n"
             if pinned
             else ""
         )
@@ -332,7 +332,7 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     try:
         files = [recipes[e["recipe"]][0].recipe_dir / "recipe.yaml" for e in outdated]
         # (else a person has to look at it, who then sets the label)
-        labels = () if problems or pinned else (github.AUTOMERGE,)
+        labels = () if problems else (github.AUTOMERGE,)
         github.open_pull_request(runner, config.root, base, branch, files, title, body, labels)
     except Error as error:
         opened |= {"status": "failed", "reason": str(error)}
@@ -893,7 +893,7 @@ def build(
         if upload and entry["status"] != "failed" and not lent:
             # right away, so that a later failure or a long build does not hold it back
             files = [f for f in files if ("all" in upload or f.parent.name in upload) and (f.parent.name, f.name) not in others]
-            problems = [] if dry_run else verify_rules({f"{f.parent.name}/{f.name}": read_package(f) for f in files})
+            problems = [] if dry_run else verify_rules({f"{f.parent.name}/{f.name}": read_package(f) for f in files}, config.static, config.header_only)
             if problems:
                 print("\n".join(f"error: {p['package']}: [{p['rule']}] {p['message']}" for p in problems), file=sys.stderr)
                 entry["status"], entry["problems"] = "failed", problems
@@ -924,11 +924,13 @@ def verify(*, config=CONFIG) -> dict:
     """Check the built packages in the output folder: `packages` checked and `problems` found.
 
     Do build string and dependencies say what a package was built against
-    (emscripten ABI and flavor, Python version)?
+    (emscripten ABI and flavor, Python version)? Is a package with static
+    libraries named `-static`, and are it and the header-only packages in
+    the lists `static` and `header_only` of emforge.toml?
     """
     config = config_module.load(Path(config))
     files = [p for p in sorted(config.output_dir.glob("*/*.conda")) if p.parent.name != "broken"]
-    problems = verify_rules({f"{p.parent.name}/{p.name}": read_package(p) for p in files})
+    problems = verify_rules({f"{p.parent.name}/{p.name}": read_package(p) for p in files}, config.static, config.header_only)
     return {"packages": len(files), "problems": problems}
 
 

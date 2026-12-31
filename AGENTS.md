@@ -415,15 +415,25 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   `build` treat all versions of a name together. `bump --pull-requests` names
   the branch after the package, so if two such recipes go to the same version
   only the first gets a pull request.
-- `lint` works on recipes, before a build; it has four rules
+- `lint` works on recipes, before a build; it has five rules
   (`duplicate-package`, `noarch-in-wasm`, `test-with`: every name is a package
   of another recipe, and every native recipe lists at least one; `pin`: every
-  static library, and every library or header package in the `host` of another
-  recipe, has a pin in the variant file, and a pin takes the version we build;
-  not Python and R packages, nor the names in `no_pin` of emforge.toml).
+  wasm package has a pin in the variant file, which may be behind the version
+  we build (a new version is published first, what uses it follows when the
+  pin changes); `code-list`: the lists `static` and `header_only` of
+  emforge.toml only name packages that a recipe produces).
+- emforge.toml lists the packages whose code ends up inside what is built
+  with them: `static` (static libraries, and packages without files that only
+  require some) and `header_only`. Rebuilds and licenses are to follow these
+  lists (planned). `verify` keeps them true.
 - `verify` works on the built packages in the output folder, after the build
   and before the upload (`abi-pin`, `abi-flavor`, `abi-version`, `python-abi`,
-  `python-build-string`): it reads each `.conda` with the standard library
+  `python-build-string`; `static-name`: a wasm package with `.a` files in
+  `lib/`, outside a Python or R package, is named `-static`, so the plain name
+  is left to a shared build; `code-list`: a wasm or noarch package with a `lib*.a` file
+  is in `static`, one with headers and no `.so`, `.wasm`, Python or R files is
+  in `header_only`, and a listed package has such files or none): it reads
+  each `.conda` with the standard library
   (zstd: Python >= 3.14). A package counts as a Python package when it
   installs into `lib/pythonX.Y/site-packages`. It cannot see inside the
   binaries; that is what `generic-testing` in the recipes repo does.

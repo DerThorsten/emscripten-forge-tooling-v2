@@ -13,12 +13,12 @@ PY314 = "python_abi 3.14.* *_cp314"
 NUMPY = ["lib/python3.14/site-packages/numpy/__init__.py", "lib/python3.14/site-packages/numpy/core.so"]
 
 
-def package(name="foo", build="h123_0", subdir="emscripten-wasm32", depends=(), files=(), **extra):
+def package(name="foo-static", build="h123_0", subdir="emscripten-wasm32", depends=(), files=(), **extra):
     return {"name": name, "version": "1.0", "build": build, "subdir": subdir, "depends": list(depends), "files": list(files)} | extra
 
 
-def rules(*packages):
-    return sorted({p["rule"] for p in verify({f"{p['subdir']}/{p['name']}-{p['build']}.conda": p for p in packages})})
+def rules(*packages, static=("foo-static", "bar-static", "libtorch-static", "meta-static", "h3-py"), header_only=("headers",)):
+    return sorted({p["rule"] for p in verify({f"{p['subdir']}/{p['name']}-{p['build']}.conda": p for p in packages}, static, header_only)})
 
 
 def test_good_packages_pass():
@@ -38,9 +38,9 @@ def test_good_packages_pass():
 
 def test_compiled_code_needs_the_abi_pin():
     assert rules(package(files=["lib/libfoo.a"])) == ["abi-pin"]
-    assert rules(package(files=["lib/libfoo.so"], depends=["emscripten-abi 7.0.5.*"])) == ["abi-pin"]
+    assert rules(package("foo", files=["lib/libfoo.so"], depends=["emscripten-abi 7.0.5.*"])) == ["abi-pin"]
     assert rules(package(subdir="noarch", depends=[ABI])) == ["abi-pin"]
-    mixed = package("bar", depends=["emscripten-abi ==8.0.0 nothreads_*"], files=["lib/libbar.a"])
+    mixed = package("bar-static", depends=["emscripten-abi ==8.0.0 nothreads_*"], files=["lib/libbar.a"])
     assert rules(package(depends=[ABI], files=["lib/libfoo.a"]), mixed) == ["abi-version"]
 
 
@@ -57,7 +57,25 @@ def test_a_python_package_is_pinned_to_its_python():
     assert rules(package("numpy", "py314h1_0", depends=[ABI, "python_abi 3.15.* *_cp315"], files=NUMPY)) == ["python-abi"]
     assert rules(package("numpy", "h1_0", depends=[ABI, PY314], files=NUMPY)) == ["python-build-string"]
     # python was only a build tool: one useless build per Python version
-    assert rules(package("libtorch", "py314h1_0", depends=[ABI], files=["lib/libtorch.a"])) == ["python-build-string"]
+    assert rules(package("libtorch-static", "py314h1_0", depends=[ABI], files=["lib/libtorch.a"])) == ["python-build-string"]
+
+
+def test_static_and_header_only_packages_are_listed_and_named():
+    archive, header = ["lib/libfoo.a"], ["include/foo.h", "lib/cmake/foo.cmake", "share/doc/foo.md"]
+    assert rules(package(depends=[ABI], files=archive), package("headers", files=header), package("meta-static")) == []
+    # a Python package with a static library inside is listed, but keeps its name
+    inside = ["lib/python3.14/site-packages/h3/libh3.a"]
+    assert rules(package("h3-py", "py314h1_0", depends=[ABI, PY314], files=inside)) == []
+    assert rules(package("h3", "py314h1_0", depends=[ABI, PY314], files=inside)) == ["code-list"]
+    # the plain name is for a shared build
+    assert rules(package("foo", depends=[ABI], files=archive)) == ["code-list", "static-name"]
+    assert rules(package("foo", depends=[ABI], files=archive), static=("foo",)) == ["static-name"]
+    assert rules(package("new-headers", files=header)) == rules(package("new-headers", subdir="noarch", files=header)) == ["code-list"]
+    # listed, but the files say something else
+    assert rules(package(depends=[ABI], files=["lib/libfoo.so", "include/foo.h"])) == ["code-list"]
+    assert rules(package("headers", depends=[ABI], files=archive)) == ["code-list", "static-name"]
+    # native packages are not looked at
+    assert rules(package("clang", subdir="linux-64", files=["lib/libclang.a", "include/clang.h"])) == []
 
 
 def test_read_package(tmp_path):

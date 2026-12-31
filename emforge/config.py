@@ -36,7 +36,10 @@ class Config:
     rattler_build: str
     port: Port | None
     noarch_allowed: list[str]  # packages in wasm folders that may be noarch
-    no_pin: tuple[str, ...] = ()  # libraries that need no pin in the variant file
+    # Packages whose code ends up inside the packages built with them. A rebuild
+    # and the licenses follow them; `verify` checks both lists against the files.
+    static: tuple[str, ...] = ()  # static libraries (and packages that only require some)
+    header_only: tuple[str, ...] = ()
     bot: str | None = None  # login of the account that opens version updates and migrations
 
 
@@ -49,7 +52,8 @@ def load(path: Path) -> Config:
     port = data.get("port")
     return Config(
         noarch_allowed=data.get("noarch_allowed", []),
-        no_pin=tuple(data.get("no_pin", [])),
+        static=tuple(data.get("static", [])),
+        header_only=tuple(data.get("header_only", [])),
         bot=data.get("bot"),
         port=port
         and Port(
