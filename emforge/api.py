@@ -873,6 +873,14 @@ def _one_value(config, wanted: list[str]) -> dict[str, str]:
         if len(found) != 1:
             raise Error(f"error: --variant {item}: not one value of `{key}` in {config.variant_config.name}; the wasm recipes use: {', '.join(values) or 'none'}")
         result[key] = found[0]
+    # The keys tied to one of these (zip_keys) take the value at the same place: python_dev with python.
+    pinned = pins.read(config)
+    for group in pins.zipped(config):
+        for key in [k for k in group if k in result and result[k] in pinned.get(k, [])]:
+            at = pinned[key].index(result[key])
+            for other in group:
+                if len(pinned.get(other, [])) == len(pinned[key]):
+                    result.setdefault(other, pinned[other][at])
     return result
 
 
