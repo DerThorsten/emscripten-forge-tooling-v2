@@ -68,6 +68,8 @@ def test_static_and_header_only_packages_are_listed_and_named():
     inside = ["lib/python3.14/site-packages/h3/libh3.a"]
     assert rules(package("h3-py", "py314h1_0", depends=[ABI, PY314], files=inside)) == []
     assert rules(package("h3", "py314h1_0", depends=[ABI, PY314], files=inside)) == ["code-list"]
+    assert rules(package("qepcad", depends=[ABI], files=["lib/qepcad.a"])) == ["code-list", "static-name"]
+    assert rules(package("lie", depends=[ABI], files=["share/lie/INFO.a"])) == []
     # the plain name is for a shared build
     assert rules(package("foo", depends=[ABI], files=archive)) == ["code-list", "static-name"]
     assert rules(package("foo", depends=[ABI], files=archive), static=("foo",)) == ["static-name"]

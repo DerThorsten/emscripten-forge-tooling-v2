@@ -8,12 +8,36 @@ it then have other file names, which are not on the channel (`migrate` in
 import hashlib
 import re
 import tempfile
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 
+from . import Error
 from .config import Config
 from .render import Output, render_recipe
 from .runner import Runner
+
+
+@dataclass
+class Migration:
+    """A file in `migrations/`: what is built with `package` before `date` has to be built again."""
+
+    file: Path
+    package: str
+    date: datetime
+
+
+def read(config: Config) -> list[Migration]:
+    """The migration files of the repo: `migrations/<any name>.yaml` with the lines `package: <name>` and `date: <ISO date or time, UTC>`."""
+    found = []
+    for file in sorted((config.root / "migrations").glob("*.yaml")):
+        fields = {key: value.strip("'\"") for key, value in re.findall(r"^(\w+):\s*(\S+)\s*(?:#.*)?$", file.read_text(), re.MULTILINE)}
+        try:
+            date = datetime.fromisoformat(fields["date"])
+            found.append(Migration(file, fields["package"], date if date.tzinfo else date.replace(tzinfo=timezone.utc)))
+        except (KeyError, ValueError):
+            raise Error(f"error: {file} needs the lines `package: <name>` and `date: <YYYY-MM-DD>`") from None
+    return found
 
 
 def raise_number(text: str) -> str | None:
@@ -34,13 +58,14 @@ def _variants(outputs: list[Output]) -> dict[str, set[str]]:
     return values
 
 
-def key(outputs: list[Output]) -> str:
+def key(outputs: list[Output], migrations: list[Migration] = ()) -> str:
     """A hash of what the recipes of `outputs` are built with (versions and variants, not the build number).
 
     It stays the same when only some of the packages get published, or when
-    the build number is raised, and changes with a pin or a version.
+    the build number is raised, and changes with a pin or a version, and with
+    the `migrations` they are rebuilt for.
     """
-    lines = set()
+    lines = {f"migration {m.package} {m.date.isoformat()}" for m in migrations}
     for recipe_dir in {o.recipe_dir for o in outputs}:
         mine = [o for o in outputs if o.recipe_dir == recipe_dir]
         for output in mine:

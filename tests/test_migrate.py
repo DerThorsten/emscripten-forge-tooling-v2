@@ -150,6 +150,64 @@ def test_native_recipes_on_linux_only(migration, monkeypatch):
     assert emforge.migrate(pull_requests=True, dry_run=True, config=config)["closed"] == []
 
 
+def test_a_migration_file(github, channel, monkeypatch):  # noqa: F811
+    """base-static changed without a new pin: what has its code inside is built again, in order, and then the file goes."""
+    config = github.root / "emforge.toml"
+    config.write_text('bot = "the-bot"\nstatic = ["base-static", "mid-static"]\n' + config.read_text())
+    add(github, "base-static")
+    add(github, "mid-static", "base-static")  # passes the code on
+    add(github, "app", "mid-static")  # has the code inside
+    add(github, "user", "app")  # does not
+    add(github, "runs", "base-static", kind="run")
+    add(github, "old", "base-static <1")  # cannot use it anyway
+    commit(github, "recipes")
+    publish(github, channel)
+    built = dict.fromkeys(channel, 1_000)  # (file -> when it was built, ms)
+    index = lambda config, subdir: {"packages.conda": {name: {"timestamp": at} for (folder, name), at in built.items() if folder == subdir}}  # noqa: E731
+    monkeypatch.setattr(emforge.api, "_channel_index", index)
+
+    def rebuilt(*names):
+        publish(github, channel, *names)
+        built.update(dict.fromkeys(channel - set(built), 3_000_000))
+
+    assert emforge.migrate(config=config) == {"recipes": [], "closed": [], "migrations": []}
+    (github.root / "migrations").mkdir()
+    (github.root / "migrations/base.yaml").write_text("# its patch changed the ABI\npackage: base-static\ndate: 1970-01-01T00:30:00  # UTC\n")
+    commit(github, "migration")
+    result = emforge.migrate(config=config)
+    assert statuses(github) == {"mid-static": "ready", "app": "waiting", "runs": "ready"}
+    recipes = [f"recipes/recipes_wasm/{name}" for name in ("app", "mid-static", "runs")]
+    blocked = [{"recipe": "recipes/recipes_wasm/old", "requires": "base-static <1"}]
+    expected = {"file": "migrations/base.yaml", "package": "base-static", "date": "1970-01-01T00:30:00+00:00", "stale": recipes, "blocked": blocked, "status": "running"}
+    assert result["migrations"] == [expected]
+
+    found = run(github, pull_requests=True)
+    assert {name: r["status"] for name, r in found.items()} == {"mid-static": "opened", "app": "waiting", "runs": "opened"}
+    assert [created[5] for created in github.created()] == ["migrate: mid-static (migration of base-static)", "migrate: runs (migration of base-static)"]
+    for name in ("mid-static", "runs"):
+        github.git("merge", "-q", found[name]["branch"])
+    rebuilt("mid-static", "runs")
+    assert statuses(github) == {"app": "ready"}
+    branch = run(github, pull_requests=True)["app"]["branch"]
+    github.git("merge", "-q", branch)
+    # app is uploaded but not in the index yet: nothing to do, and not finished by mistake either way
+    publish(github, channel, "app")
+    assert statuses(github) == {}
+    rebuilt()
+    (finished,) = emforge.migrate(config=config, pull_requests=True)["migrations"]
+    assert finished == expected | {"stale": [], "status": "deleted"}
+    assert github.created()[-1][5] == "migration of base-static is finished"
+    assert "migrations/base.yaml" in github.git("diff", "--name-only", "main", github.created()[-1][3])
+    github.assert_back_on_main()
+
+    (github.root / "migrations/typo.yaml").write_text("package: nope\ndate: 2026-01-01\n")
+    with pytest.raises(Error, match="which no recipe produces"):
+        emforge.migrate(config=config)
+    (github.root / "migrations/typo.yaml").write_text("package: app\n")
+    with pytest.raises(Error, match="needs the lines"):
+        emforge.migrate(config=config)
+
+
 def test_limit_and_dry_run(migration, channel):
     publish(migration, channel, "low")
     add(migration, "low2", "zlib")

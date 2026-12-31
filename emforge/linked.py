@@ -31,6 +31,27 @@ def linked(config: Config, outputs: list[Output]) -> dict[str, set[str]]:
     return result
 
 
+def consumers(config: Config, outputs: list[Output], name: str) -> set[str]:
+    """The packages to rebuild when `name` changed.
+
+    What needs it (build, host or run), and what needs one of those that is
+    static or header-only, and so on: a rebuild goes through the packages
+    whose code is passed on and stops at the first that keeps it. For
+    zlib-static -> libpng-static -> pillow -> matplotlib that is libpng-static
+    and pillow.
+    """
+    listed = {*config.static, *config.header_only}
+    found, todo = set(), [name]
+    while todo:
+        needed = todo.pop()
+        for output in outputs:
+            if output.name not in found and output.name != name and needed in {n for kind in ("build", "host", "run") for n in output.requirements[kind]}:
+                found.add(output.name)
+                if output.name in listed:
+                    todo.append(output.name)
+    return found
+
+
 def _copyleft(license: str) -> int:
     """The strongest copyleft family an SPDX expression asks for: 0 none, 1 LGPL, 2 GPL, 3 AGPL.
 
