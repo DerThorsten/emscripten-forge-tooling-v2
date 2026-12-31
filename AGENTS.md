@@ -477,7 +477,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   and before the upload (`abi-pin`, `abi-flavor`, `abi-version`, `python-abi`,
   `python-build-string`; `static-name`: a wasm package with `.a` files in
   `lib/`, outside a Python or R package, is named `-static`, so the plain name
-  is left to a shared build; `code-list`: a wasm or noarch package with a `lib*.a` file
+  is left to a shared build; `code-list`: a wasm or noarch package with a `.a` file in `lib/` or a
+  `lib*.a` anywhere, outside a Python package (numpy's `libnpymath.a`),
   is in `static`, one with headers and no `.so`, `.wasm`, Python or R files is
   in `header_only`, and a listed package has such files or none;
   `license-installed`: above): it reads

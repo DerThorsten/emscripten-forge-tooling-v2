@@ -28,8 +28,9 @@ ABI_PIN = re.compile(r"emscripten-abi ==(\S+) (nothreads|pthreads)_\*")
 
 def kind(files: list[str]) -> str | None:
     """Does the code of a package end up inside what is built with it? `static`, `header_only` or None."""
-    # (any .a in lib/, and a lib*.a anywhere: share/ has other files that end in .a)
-    if any(re.search(r"^lib/.*\.a$|(^|/)lib[^/]*\.a$", f) for f in files):
+    # (any .a in lib/, and a lib*.a anywhere: share/ has other files that end in .a.
+    # Not one inside a Python package, like numpy's libnpymath.a: hardly anything links those.)
+    if any(re.search(r"^lib/.*\.a$|(^|/)lib[^/]*\.a$", f) and "/site-packages/" not in f for f in files):
         return "static"
     own = any(f.endswith((".so", ".wasm")) or "/site-packages/" in f or f.startswith("lib/R/") for f in files)
     return "header_only" if not own and any(f.startswith("include/") for f in files) else None
