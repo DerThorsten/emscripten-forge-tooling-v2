@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -824,6 +825,36 @@ def _fetch_built_variants(config, runner: Runner, outputs: list[Output]) -> None
                     index.unlink()
 
 
+def _tested_packages(config, runner: Runner, workflow: str, since: str) -> Path | None:
+    """The folder with the packages the pull requests since `since` were tested with (`build --reuse`), if there are any."""
+    folder = config.output_dir / "reuse"
+    try:
+        github.tested_packages(runner, config.root, workflow, since, folder)
+    except Error as error:  # (then everything is built)
+        print(f"nothing to reuse: {error}", file=sys.stderr)
+    return folder if folder.is_dir() else None
+
+
+def _reuse(config, runner: Runner, folder: Path, outputs: list[Output], workflow: str) -> bool:
+    """Take the packages of a recipe build from `folder` instead of building them.
+
+    Only if every package the channel does not have is there under the file
+    name the recipe renders to now, and was built by a run of `workflow` in
+    this repo. They are copied into the output folder.
+    """
+    absent = [(o.platform, _file_name(o)) for o in outputs if not _on_channel(config, o.platform, _file_name(o))]
+    found = [next(iter(sorted(folder.glob(f"*/*/{platform}/{name}"))), None) for platform, name in absent]
+    if not absent or None in found or not all(github.signed_by(runner, config.root, file, workflow) for file in found):
+        return False
+    for (platform, name), file in zip([] if runner.dry_run else absent, found):
+        target = config.output_dir / platform
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(file, target / name)
+        for index in target.glob("repodata*"):  # stale now; rattler-build writes it again
+            index.unlink()
+    return True
+
+
 def _upload_files(config, runner: Runner, packages: list[Path], attestation: bool) -> tuple[list[Path], list[Path]]:
     """Upload the package files the channel does not have: (uploaded, already there)."""
     # (`build` copies packages from the channel into the output folder)
@@ -917,10 +948,17 @@ def build(
     extra: list[str] = (),
     upload: list[str] = (),
     attestation: bool = False,
+    reuse: str | None = None,
     config=CONFIG,
     dry_run: bool = False,
 ) -> dict:
     """Build packages in dependency order.
+
+    `reuse` (with `since`): the file name of the workflow that tests pull
+    requests. A recipe build is not run (status `reused`) if that workflow
+    built its packages for a pull request merged since `since`: under the same
+    file names, in this repo and not for a fork. Everything else, the check
+    and the upload included, is as for a package built here.
 
     `upload`: platform folders (or `all`); the packages of each recipe build
     for them are checked (as `verify` does) and uploaded as soon as that build
@@ -1033,6 +1071,7 @@ def build(
     # built, for tests included. A failed wasm build only stops builds for
     # the same platform; a failed native one (None) stops all.
     builds, broken, stopped = [], {}, False
+    tested = _tested_packages(config, runner, reuse, since) if reuse and since and recipes else None
     for recipe_dir, build_for in recipes + tests:
         is_test = (recipe_dir, build_for) in tests
         recipe_names = {o.name for o in outputs if o.recipe_dir == recipe_dir}
@@ -1072,8 +1111,11 @@ def build(
         log = config.output_dir / "logs" / f"{folder.replace(os.sep, '_')}-{build_for or 'native'}.log"
         start = time.time()
         try:
-            runner.run(render_command(build_config, recipe_dir, build_for, only) + list(extra), log=log)
-            entry["status"] = "would build" if dry_run else "built"
+            if tested and not is_test and _reuse(config, runner, tested, mine, reuse):
+                entry["status"] = "reused"
+            else:
+                runner.run(render_command(build_config, recipe_dir, build_for, only) + list(extra), log=log)
+                entry["status"] = "would build" if dry_run else "built"
         except Error as error:
             print(error, file=sys.stderr)
             entry["status"] = "failed"

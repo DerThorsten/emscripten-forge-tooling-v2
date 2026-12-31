@@ -64,6 +64,32 @@ def _open_ones(runner: Runner, root: Path, base: str, wanted) -> list[dict]:
     return sorted(found, key=lambda p: p["number"])
 
 
+def tested_packages(runner: Runner, root: Path, workflow: str, since: str, folder: Path) -> None:
+    """Download the packages that `workflow` built for the pull requests merged since the git ref `since`.
+
+    Per commit: its pull requests that are not from a fork, and of each the
+    last successful run of `workflow` (a file name) on its last commit. The
+    artifacts `packages-*` of a run end up in `folder/<run>/<artifact>/<platform>/`.
+    """
+    for commit in _read(runner, root, ["git", "rev-list", f"{since}..HEAD"]).split():
+        own = "[.[] | select(.head.repo.full_name == .base.repo.full_name) | .head.sha]"
+        for head in json.loads(_read(runner, root, ["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{commit}/pulls", "--jq", own])):
+            cmd = ["gh", "run", "list", "--commit", head, "--workflow", workflow, "--status", "success", "--limit", "1", "--json", "databaseId"]
+            for run in json.loads(_read(runner, root, cmd)):
+                number = str(run["databaseId"])
+                runner.run(["gh", "run", "download", number, "--pattern", "packages-*", "--dir", folder / number], cwd=root)
+
+
+def signed_by(runner: Runner, root: Path, file: Path, workflow: str) -> bool:
+    """Was `file` built by a run of `workflow` in this repo? (the attestation GitHub keeps for it says so)"""
+    repo = _read(runner, root, ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]).strip()
+    try:
+        runner.read(["gh", "attestation", "verify", str(file), "--repo", repo, "--signer-workflow", f"{repo}/.github/workflows/{workflow}"], cwd=root)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
 def file_at(runner: Runner, root: Path, path: str, commit: str) -> str:
     """The text of the file `path` in `commit`."""
     return _read(runner, root, ["gh", "api", "-H", "Accept: application/vnd.github.raw+json", f"repos/{{owner}}/{{repo}}/contents/{path}?ref={commit}"])
