@@ -210,6 +210,14 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
     not rebuilt) and `status` running or finished. `--pull-requests` opens
     one that deletes a finished file (branch `migrate/done-<file>-<hash>`).
     The package of the file itself is not rebuilt: whoever changed it did.
+  - Pins that are behind (`pins` in the result): a pin with one value that
+    does not take the newest version we build. `waiting` until that version
+    is on the channel (publish first). `--pull-requests` opens one pull
+    request per recipe (branch `pin/<package>-<hash of the new pins>`) that
+    moves its pins (as `pin` does) and adds `migrations/<package>.yaml` with
+    the time of the run. A person merges it; it has the label `automerge`
+    only if nothing else needs the packages. A closed one declines that pin.
+    These are not counted in `--limit`, and not closed by the bot.
   - Branch `migrate/<name>-<hash>`. The hash is of versions, variants and the
     migration files it is rebuilt for, not
     of build numbers or of what is missing: one that was merged but not

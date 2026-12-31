@@ -93,6 +93,7 @@ def open_pull_request(runner: Runner, root: Path, base: str, branch: str, files:
     """
     try:
         runner.run(["git", "checkout", "--quiet", "-B", branch], cwd=root)
+        runner.run(["git", "add", "--", *files], cwd=root)  # (a new file)
         runner.run(["git", "commit", "--quiet", "-m", title, "--", *files], cwd=root)
         runner.run(["git", "push", "--quiet", "--force", "origin", branch], cwd=root)
         runner.run(["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body] + (["--label", ",".join(labels)] if labels else []), cwd=root)

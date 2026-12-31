@@ -170,7 +170,7 @@ def test_a_migration_file(github, channel, monkeypatch):  # noqa: F811
         publish(github, channel, *names)
         built.update(dict.fromkeys(channel - set(built), 3_000_000))
 
-    assert emforge.migrate(config=config) == {"recipes": [], "closed": [], "migrations": []}
+    assert emforge.migrate(config=config) == {"recipes": [], "closed": [], "migrations": [], "pins": []}
     (github.root / "migrations").mkdir()
     (github.root / "migrations/base.yaml").write_text("# its patch changed the ABI\npackage: base-static\ndate: 1970-01-01T00:30:00  # UTC\n")
     commit(github, "migration")
@@ -206,6 +206,39 @@ def test_a_migration_file(github, channel, monkeypatch):  # noqa: F811
     (github.root / "migrations/typo.yaml").write_text("package: app\n")
     with pytest.raises(Error, match="needs the lines"):
         emforge.migrate(config=config)
+
+
+def test_a_pin_that_is_behind(github, channel):  # noqa: F811
+    """lib and lone are built in 1.0, their pins say 0.x: once 1.0 is published, a pull request moves each pin and adds a migration file."""
+    config = github.root / "emforge.toml"
+    config.write_text('bot = "the-bot"\n' + config.read_text())
+    add(github, "lib")
+    add(github, "user", "lib")
+    add(github, "lone")
+    (github.root / "variant.yaml").write_text("zlib:\n  - 1.3\nlib: [0.9.*]\nlone: [0.*]\nuser: [1.*]\n")
+    commit(github, "recipes")
+    lib = {"package": "lib", "old": "0.9.*", "new": "1.0.*", "recipe": "recipes/recipes_wasm/lib"}
+    lone = {"package": "lone", "old": "0.*", "new": "1.*", "recipe": "recipes/recipes_wasm/lone"}
+    waiting = {"status": "waiting", "reason": "1.0 is not on the channel yet"}
+    assert emforge.migrate(config=config)["pins"] == [lib | waiting, lone | waiting]
+
+    publish(github, channel)
+    assert emforge.migrate(config=config)["pins"] == [lib, lone]
+    found = {p["package"]: p for p in emforge.migrate(config=config, pull_requests=True)["pins"]}
+    assert {name: p["status"] for name, p in found.items()} == {"lib": "opened", "lone": "opened"}
+    for_lib, for_lone = github.created()
+    assert for_lib[5] == "pin: lib 0.9.* -> 1.0.*" and for_lib[-2:] == ["--label", "migration"] and "user" in for_lib[7]
+    assert for_lone[-2:] == ["--label", "migration,automerge"]  # nothing else is built with it
+    branch = found["lib"]["branch"]
+    assert re.fullmatch(r"pin/lib-[0-9a-f]{8}", branch)
+    assert github.git("diff", "--name-only", "main", branch).split() == ["migrations/lib.yaml", "variant.yaml"]
+    assert "lib: [1.0.*]" in github.git("show", f"{branch}:variant.yaml")
+    assert github.git("show", f"{branch}:migrations/lib.yaml").startswith("package: lib\ndate: 20")
+    github.assert_back_on_main()
+
+    existing(github, as_pull_request(github, 7, "lib", branch, "CLOSED"))  # declined
+    found = {p["package"]: p for p in emforge.migrate(config=config, pull_requests=True, dry_run=True)["pins"]}
+    assert {name: p["status"] for name, p in found.items()} == {"lib": "skipped", "lone": "would open"}
 
 
 def test_limit_and_dry_run(migration, channel):
