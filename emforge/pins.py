@@ -30,6 +30,21 @@ def read(config: Config) -> dict[str, list[str]]:
     return found
 
 
+def zipped(config: Config) -> list[list[str]]:
+    """The groups of `zip_keys` in the variant file: `- [a, b]`, or `-` followed by one `- key` per line."""
+    text = config.variant_config.read_text() if config.variant_config.is_file() else ""
+    block = re.search(r"^zip_keys:\n((?:[ \t#-].*\n|\n)*)", text + "\n", re.MULTILINE)
+    groups = []
+    for line in block[1].splitlines() if block else []:
+        if inline := re.match(r"\s*-\s*\[(.*)\]", line):
+            groups.append(re.findall(r"[\w-]+", inline[1]))
+        elif re.fullmatch(r"\s*-\s*", line):
+            groups.append([])
+        elif groups and (name := re.fullmatch(r"\s*-\s+([\w-]+)\s*", line)):
+            groups[-1].append(name[1])
+    return [[key(name) for name in group] for group in groups if group]
+
+
 def width(values: list[str]) -> int | None:
     """How many version parts a pin keeps: 1 for `1.*`, 2 for `1.6.*` and `1.6`. None for a range or `*`."""
     spec = values[0].split()[0] if values else ""

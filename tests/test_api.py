@@ -90,8 +90,9 @@ def test_build_flavor(config, tmp_path):
     (config.parent / "variant.yaml").write_text(
         "c_compiler:\n- if: emscripten\n  then: [emscripten, emscripten-mt]\n  else: [gcc]\n"
         "cxx_compiler:\n- if: emscripten\n  then: [emscripten, emscripten-mt]\n  else: [gxx]\n"
-        "zip_keys:\n- [c_compiler, cxx_compiler]\n"
+        "zip_keys:\n- [c_compiler, cxx_compiler]\n-\n  - python\n  - python_dev\n"
         "python:\n- 3.14.* *_cp314\n- 3.15.* *_cp315\n"
+        "python_dev:\n- 3.14.*\n- 3.15.*\n"
     )
     config.write_text('variant_config = "variant.yaml"\n' + config.read_text())
     compiler = "  requirements:\n    build:\n    - mytool\n    - ${{ compiler('c') }}\n"
@@ -151,6 +152,7 @@ def test_build_flavor(config, tmp_path):
     (file,) = uploaded(result)
     assert file in uploaded(jobs["emscripten-wasm32", "emscripten-mt"])
     assert "python=3.14.* *_cp314" in result["commands"][0]
+    assert "python_dev=3.14.*" in result["commands"][0]  # (tied to python with zip_keys)
     assert result["builds"][0]["uploaded"] == build("py", missing=True, **one)["builds"][0]["missing"]
     assert len(uploaded(build("py", platform="emscripten-wasm32", variant=["python=3.14"]))) == 2  # both flavors
 
