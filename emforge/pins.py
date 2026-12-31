@@ -36,6 +36,31 @@ def width(values: list[str]) -> int | None:
     return len(spec.removesuffix(".*").split(".")) if re.fullmatch(r"[\w!]+(\.\w+)*(\.\*)?", spec) else None
 
 
+def value(version: str, keeps: int | None = None) -> str:
+    """The pin that takes `version` and keeps `keeps` of its parts (default: the major version; of 0.x also the minor).
+
+    `*` if the version is not made of numbers (a commit): nothing to keep.
+    """
+    parts = version.split(".")
+    keeps = keeps or (2 if parts[0] == "0" else 1)
+    if not all(part.isdigit() for part in parts[:keeps]):
+        return "*"
+    return ".".join(parts[:keeps]) + ".*"
+
+
+def write(config: Config, new: dict[str, str]) -> None:
+    """Set these pins (package -> value) in the variant file: a one-line pin is replaced, a new one goes to the end."""
+    lines = config.variant_config.read_text().splitlines() if config.variant_config.is_file() else []
+    for name, pin in sorted(new.items()):
+        line = f'{name}: ["{pin}"]' if pin == "*" else f"{name}: [{pin}]"
+        at = [i for i, old in enumerate(lines) if (m := re.match(r"([\w.-]+):\s*\[", old)) and key(m[1]) == key(name)]
+        if at:
+            lines[at[0]] = line
+        else:
+            lines.append(line)
+    config.variant_config.write_text("\n".join(lines) + "\n")
+
+
 def fits(values: list[str], version: str) -> bool:
     """Is `version` one that a pin with these values takes? `1.3` takes 1.3.2 too."""
 

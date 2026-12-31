@@ -71,7 +71,7 @@ def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> l
             problem(
                 "pin",
                 output,
-                f"{output.name} {output.version} has no pin in {config.variant_config.name}; add one as wide as it stays compatible (1.* or 1.2.*)",
+                f"{output.name} {output.version} has no pin in {config.variant_config.name}; run `emforge pin`, and make the pin stricter by hand (1.2.*) if a minor version breaks compatibility",
             )
 
     # One strictness per package: what is built against 1.4 with a pin of 1.*

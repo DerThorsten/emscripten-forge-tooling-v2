@@ -319,6 +319,38 @@ def test_lint_pins(repo):
     assert problems() == {}
 
 
+def test_pin(repo):
+    def add(name, version):
+        folder = repo / "recipes/recipes_wasm" / name
+        folder.mkdir(exist_ok=True)
+        (folder / "recipe.yaml").write_text(f"package: {{name: {name}, version: '{version}'}}\n")
+
+    def pin(*arguments):
+        command = ["emforge", "pin", *arguments, "--json", "--config", str(repo / "emforge.toml")]
+        return {c["package"]: (c["old"], c["new"]) for c in json.loads(subprocess.run(command, capture_output=True, text=True).stdout)}
+
+    add("young", "0.3.1")
+    add("commit", "31c1ad3")
+    add("strict", "1.6.2")
+    variant = repo / "variant.yaml"
+    variant.write_text("# pins\nstrict: [1.6.*]  # a minor version breaks it\npython:\n  - 3.14.*\n  - 3.15.*\n")
+    # every wasm package without a pin gets one; mytool is native
+    expected = {"liba": (None, "1.*"), "libb": (None, "2.*"), "libb-tests": (None, "2.*"), "pkgc": (None, "0.1.*"), "young": (None, "0.3.*"), "commit": (None, "*")}
+    assert pin("--dry-run") == expected and "liba" not in variant.read_text()
+    assert pin() == expected and pin() == {}
+    assert 'strict: [1.6.*]  # a minor version breaks it\n' in variant.read_text() and variant.read_text().endswith('pkgc: [0.1.*]\nyoung: [0.3.*]\n')
+    assert 'commit: ["*"]\n' in variant.read_text()
+    lint = ["emforge", "lint", "--json", "--platform", "emscripten-wasm32", "--config", str(repo / "emforge.toml")]
+    assert [p for p in json.loads(subprocess.run(lint, capture_output=True, text=True).stdout) if p["rule"] == "pin"] == []
+    # a pin follows a new version only when asked to, and keeps its width
+    add("strict", "1.7.0")
+    add("liba", "1.5")
+    assert pin() == {} and pin("strict", "liba") == {"strict": ("1.6.*", "1.7.*")}
+    assert "strict: [1.7.*]\n" in variant.read_text()
+    failed = subprocess.run(["emforge", "pin", "python", "nope", "--config", str(repo / "emforge.toml")], capture_output=True, text=True)
+    assert failed.returncode == 1 and "no wasm recipe produces" in failed.stderr
+
+
 def test_lint_pin_width(repo):
     def add(name, requirements):
         folder = repo / "recipes/recipes_wasm" / name

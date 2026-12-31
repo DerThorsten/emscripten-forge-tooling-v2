@@ -107,6 +107,28 @@ def dependents(*names: str, platform: str | None = None, common: Common = Common
 
 
 @app.command
+def pin(*names: str, common: Common = Common()):
+    """Write pins into the variant file: for every wasm package without one, or new ones for NAMES.
+
+    Without NAMES each wasm package that has no pin gets one for the newest
+    version we build, as wide as its major version (`1.*`; `0.3.*` for 0.x;
+    `*` if the version is not a number). Make it stricter by hand where a
+    minor version breaks compatibility.
+
+    With NAMES (package names, or folders with recipes) their pins move to the
+    newest version we build and keep their width (`1.6.*` -> `1.7.*`). What is
+    built with them is then missing on the channel: `emforge migrate` rebuilds
+    it. Only a pin written in one line (`name: [1.*]`) is changed.
+
+    Only the file is changed; nothing is committed. With --dry-run nothing is
+    changed: it shows the pins it would write.
+    """
+    changes = api.pin(*names, config=common.config, dry_run=common.dry_run)
+    lines = [f"{c['package']}: {c['old'] or 'no pin'} -> {c['new']}" for c in changes]
+    _emit(common, changes, lines or ["no pin to change"])
+
+
+@app.command
 def licenses(*names: str, platform: str | None = None, common: Common = Common()):
     """Show the licenses of the code inside NAMES (default: every package that has some).
 

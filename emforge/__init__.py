@@ -21,6 +21,7 @@ from .api import (  # noqa: E402  (Error has to exist first)
     list_packages,
     migrate,
     order,
+    pin,
     port_add,
     port_status,
     port_update,
