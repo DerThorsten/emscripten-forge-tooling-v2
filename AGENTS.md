@@ -62,8 +62,16 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `licenses`, `bump`, `migrate`, `automerge`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `licenses`, `pin`, `bump`, `migrate`, `automerge`,
 `port add`, `port status`, `port update`.
+
+- `pin` writes pins into the variant file. Without names: one for every wasm
+  package that has none, for the newest version we build, as wide as the
+  major version (`0.3.*` for 0.x, `*` if the version is not a number); a
+  stricter width is set by hand. With names: their pins move to the newest
+  version we build and keep their width, which starts a migration (what is
+  built with them is then missing on the channel). It only changes one-line
+  pins (`name: [1.*]`) and only the file in the working tree.
 
 - Licenses of linked code. The code of a static or header-only package (the
   lists `static` and `header_only` of emforge.toml) is inside what is built

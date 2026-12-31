@@ -13,6 +13,7 @@ import re
 import sys
 import tempfile
 import time
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from http.client import HTTPException
@@ -91,6 +92,40 @@ def dependents(*names: str, platform: str | None = None, config=CONFIG) -> list[
     """
     config, outputs, graph = _load(config, platform)
     return build_order(graph, graph_dependents(graph, _package_names(config, outputs, names)))
+
+
+def pin(*names: str, config=CONFIG, dry_run: bool = False) -> list[dict]:
+    """Write pins into the variant file: one for every wasm package that has none, or new ones for `names`.
+
+    Without names: each wasm package without a pin gets one for the newest
+    version we build, as wide as its major version (`1.*`; `0.3.*` for 0.x).
+    With names (packages or folders): their pins move to the newest version we
+    build and keep their width (`1.6.*` -> `1.7.*`); what is built with them
+    is then missing on the channel (see `migrate`). Only a pin written in one
+    line (`name: [1.*]`) is changed. Returns `package`, `old` and `new` of
+    each pin that changes; with `dry_run` nothing is written.
+    """
+    config, outputs, _ = _load(config, None)
+    pinned = pins.read(config)
+    versions = defaultdict(set)
+    for output in outputs:
+        if output.build_for:
+            versions[output.name].add(output.version)
+    wanted = _package_names(config, outputs, names)
+    if unknown := sorted(set(wanted) - set(versions)):
+        raise Error(f"error: no wasm recipe produces {', '.join(unknown)}; run `emforge list` to see all packages")
+    changes = []
+    for name in sorted(wanted or (n for n in versions if pins.key(n) not in pinned)):
+        old = pinned.get(pins.key(name))
+        if old is not None and len(old) != 1:
+            raise Error(f"error: {name} has {len(old)} values in {config.variant_config.name} (a build per value); change it there by hand")
+        newest = max(versions[name], key=Version)
+        new = pins.value(newest, pins.width(old) if old else None)
+        if not (old and pins.fits(old, newest)):
+            changes.append({"package": name, "old": old[0] if old else None, "new": new})
+    if changes and not dry_run:
+        pins.write(config, {change["package"]: change["new"] for change in changes})
+    return changes
 
 
 def licenses(*names: str, platform: str | None = None, config=CONFIG) -> list[dict]:
