@@ -319,6 +319,22 @@ def test_lint_pins(repo):
     assert problems() == {}
 
 
+def test_a_pins_file_is_for_wasm_recipes_only(repo):
+    """With `pins` in emforge.toml the pins are in a file of their own, which a native recipe never sees."""
+    config = repo / "emforge.toml"
+    config.write_text('pins = "pins.yaml"\n' + config.read_text())
+    (repo / "variant.yaml").write_text("python:\n  - 3.14.*\n")
+    (repo / "pins.yaml").write_text("liba: [1.*]\n")
+    for kind, name in (("native", "ntool"), ("wasm", "wuser")):
+        (repo / f"recipes/recipes_{kind}/{name}").mkdir()
+        (repo / f"recipes/recipes_{kind}/{name}/recipe.yaml").write_text(f"package: {{name: {name}, version: '1.0'}}\nrequirements:\n  host: [liba]\n")
+    listed = subprocess.run(["emforge", "list", "ntool", "wuser", "--json", "--config", str(config)], capture_output=True, text=True)
+    variants = {p["name"]: p["variant"].get("liba") for p in json.loads(listed.stdout)}
+    assert variants == {"ntool": None, "wuser": "1.*"}
+    subprocess.run(["emforge", "pin", "--config", str(config)], check=True, capture_output=True)
+    assert "wuser: [1.*]\n" in (repo / "pins.yaml").read_text() and "wuser" not in (repo / "variant.yaml").read_text()
+
+
 def test_pin(repo):
     def add(name, version):
         folder = repo / "recipes/recipes_wasm" / name

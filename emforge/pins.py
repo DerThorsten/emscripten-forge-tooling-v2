@@ -12,12 +12,21 @@ def key(name: str) -> str:
     return name.replace("-", "_")
 
 
+def file(config: Config):
+    """The file the pins are written to: `pins` of emforge.toml, or else the variant file."""
+    return config.pins or config.variant_config
+
+
+def text(config: Config) -> str:
+    """The variant file and the pins file, one after the other."""
+    return "\n".join(path.read_text() for path in dict.fromkeys([config.variant_config, file(config)]) if path.is_file())
+
+
 def read(config: Config) -> dict[str, list[str]]:
     """Variant key -> its values, for the keys with a plain list of values (no YAML reader needed for that)."""
-    text = config.variant_config.read_text() if config.variant_config.is_file() else ""
     found = {}
     name = None
-    for line in text.splitlines():
+    for line in text(config).splitlines():
         if start := re.match(r"([\w.-]+):", line):
             name = key(start[1])
             found[name] = []
@@ -32,8 +41,7 @@ def read(config: Config) -> dict[str, list[str]]:
 
 def zipped(config: Config) -> list[list[str]]:
     """The groups of `zip_keys` in the variant file: `- [a, b]`, or `-` followed by one `- key` per line."""
-    text = config.variant_config.read_text() if config.variant_config.is_file() else ""
-    block = re.search(r"^zip_keys:\n((?:[ \t#-].*\n|\n)*)", text + "\n", re.MULTILINE)
+    block = re.search(r"^zip_keys:\n((?:[ \t#-].*\n|\n)*)", text(config) + "\n", re.MULTILINE)
     groups = []
     for line in block[1].splitlines() if block else []:
         if inline := re.match(r"\s*-\s*\[(.*)\]", line):
@@ -65,8 +73,8 @@ def value(version: str, keeps: int | None = None) -> str:
 
 
 def write(config: Config, new: dict[str, str]) -> None:
-    """Set these pins (package -> value) in the variant file: a one-line pin is replaced, a new one goes to the end."""
-    lines = config.variant_config.read_text().splitlines() if config.variant_config.is_file() else []
+    """Set these pins (package -> value) in the pins file: a one-line pin is replaced, a new one goes to the end."""
+    lines = file(config).read_text().splitlines() if file(config).is_file() else []
     for name, pin in sorted(new.items()):
         line = f'{name}: ["{pin}"]' if pin == "*" else f"{name}: [{pin}]"
         at = [i for i, old in enumerate(lines) if (m := re.match(r"([\w.-]+):\s*\[", old)) and key(m[1]) == key(name)]
@@ -74,7 +82,7 @@ def write(config: Config, new: dict[str, str]) -> None:
             lines[at[0]] = line
         else:
             lines.append(line)
-    config.variant_config.write_text("\n".join(lines) + "\n")
+    file(config).write_text("\n".join(lines) + "\n")
 
 
 def fits(values: list[str], version: str) -> bool:

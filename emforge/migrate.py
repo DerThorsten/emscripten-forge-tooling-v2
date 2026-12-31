@@ -83,14 +83,20 @@ def changed_pins(config: Config, runner: Runner, outputs: list[Output]) -> dict[
     """
     first = outputs[0]
     commit = runner.read(["git", "log", "-1", "--format=%H", "--", str(first.recipe_dir)], cwd=config.root).strip()
-    path = config.variant_config.relative_to(config.root).as_posix()
-    if not commit or not runner.read(["git", "ls-tree", "--name-only", commit, "--", path], cwd=config.root):
-        return {}
+    def old(file, folder):
+        """The file as it was in that commit, in `folder`; None if it was not there."""
+        path = file.relative_to(config.root).as_posix()
+        if not runner.read(["git", "ls-tree", "--name-only", commit, "--", path], cwd=config.root):
+            return None
+        (Path(folder) / file.name).write_text(runner.read(["git", "show", f"{commit}:{path}"], cwd=config.root))
+        return Path(folder) / file.name
+
     with tempfile.TemporaryDirectory() as folder:
-        old_file = Path(folder) / config.variant_config.name
-        old_file.write_text(runner.read(["git", "show", f"{commit}:{path}"], cwd=config.root))
+        if not commit or not (old_file := old(config.variant_config, folder)):
+            return {}
+        old_pins = config.pins and old(config.pins, folder)
         try:
-            before = render_recipe(replace(config, variant_config=old_file), first.recipe_dir, first.build_for)
+            before = render_recipe(replace(config, variant_config=old_file, pins=old_pins), first.recipe_dir, first.build_for)
         except RuntimeError:
             return {}
     old, new = _variants(before), _variants([o for o in outputs if o.build_for == first.build_for])

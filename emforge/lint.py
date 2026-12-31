@@ -71,7 +71,7 @@ def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> l
             problem(
                 "pin",
                 output,
-                f"{output.name} {output.version} has no pin in {config.variant_config.name}; run `emforge pin`, and make the pin stricter by hand (1.2.*) if a minor version breaks compatibility",
+                f"{output.name} {output.version} has no pin in {pins.file(config).name}; run `emforge pin`, and make the pin stricter by hand (1.2.*) if a minor version breaks compatibility",
             )
 
     # One strictness per package: what is built against 1.4 with a pin of 1.*
@@ -87,7 +87,7 @@ def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> l
                 problem(
                     "pin-width",
                     output,
-                    f"{output.name} pins {name} with upper_bound='{bound}', but {config.variant_config.name} pins it to {pinned[pins.key(name)][0]}; "
+                    f"{output.name} pins {name} with upper_bound='{bound}', but {pins.file(config).name} pins it to {pinned[pins.key(name)][0]}; "
                     f"use upper_bound='{'.'.join('x' * keeps)}', or change the pin",
                 )
 
