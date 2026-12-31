@@ -407,7 +407,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
 - `emforge/migrate.py`: raises a recipe's build number and says which pins changed (for `migrate`).
 - `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/linked.py`: which static and header-only packages end up in a package, and their licenses (for `licenses`).
-- `emforge/pins.py`: reads the pins of the variant file; does a version fit one.
+- `emforge/pins.py`: reads the pins of the variant file; does a version fit one, how many version parts does one keep.
 - `emforge/verify.py`: rules checked on built packages.
 - `emforge/sizes.py`: extracted size of a package, and the tables of `sizes`.
 - `emforge/report.py`: the warnings and the Markdown of `report`.
@@ -430,7 +430,12 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   `build` treat all versions of a name together. `bump --pull-requests` names
   the branch after the package, so if two such recipes go to the same version
   only the first gets a pull request.
-- `lint` works on recipes, before a build; it has six rules (`license`: above;
+- `lint` works on recipes, before a build; it has seven rules (`license`: above;
+  `pin-width`: a `pin_compatible`, and a `pin_subpackage` in the run exports,
+  keeps as many version parts (`upper_bound='x.x'`) as the package's pin in
+  the variant file (`1.6.*`), unless it is exact; otherwise old and new builds
+  of what uses the package cannot be installed together once a version inside
+  the pin but outside the bound is there;
   `duplicate-package`, `noarch-in-wasm`, `test-with`: every name is a package
   of another recipe, and every native recipe lists at least one; `pin`: every
   wasm package has a pin in the variant file, which may be behind the version

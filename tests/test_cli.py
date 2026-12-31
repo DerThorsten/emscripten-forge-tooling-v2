@@ -319,6 +319,24 @@ def test_lint_pins(repo):
     assert problems() == {}
 
 
+def test_lint_pin_width(repo):
+    def add(name, requirements):
+        folder = repo / "recipes/recipes_wasm" / name
+        folder.mkdir()
+        (folder / "recipe.yaml").write_text(f"package: {{name: {name}, version: '1.4.2'}}\nrequirements:\n{requirements}")
+
+    # zed is pinned to its major version; "minor" and the run exports of zed itself are stricter
+    add("zed", "  run_exports:\n    - ${{ pin_subpackage('zed', upper_bound='x.x') }}\n")
+    add("major", "  host: [zed]\n  run:\n    - ${{ pin_compatible('zed') }}\n")
+    add("minor", "  host: [zed]\n  run:\n    - ${{ pin_compatible('zed', upper_bound='x.x') }}\n    - ${{ pin_compatible('liba', upper_bound='x.x') }}\n")
+    add("exact", "  host: [zed]\n  run:\n    - ${{ pin_compatible('zed', exact=True) }}\n")
+    (repo / "variant.yaml").write_text("zed: [1.*]\nliba:\n  - 1.0\n")
+    command = ["emforge", "lint", "--json", "--platform", "emscripten-wasm32", "--config", str(repo / "emforge.toml")]
+    found = {p["package"]: p["message"] for p in json.loads(subprocess.run(command, capture_output=True, text=True).stdout) if p["rule"] == "pin-width"}
+    assert set(found) == {"zed", "minor"}
+    assert found["minor"] == "minor pins zed with upper_bound='x.x', but variant.yaml pins it to 1.*; use upper_bound='x', or change the pin"
+
+
 def test_licenses(repo):
     def add(name, about, host=""):
         folder = repo / "recipes/recipes_wasm" / name

@@ -40,6 +40,7 @@ class Output:
     tests: int = 0  # how many tests the package has (generic-testing counts)
     license: str | None = None  # `about: license`
     license_files: list[str] = field(default_factory=list)  # `about: license_file`
+    bounds: dict[str, str] = field(default_factory=dict)  # package -> upper bound (`x.x`) it is pinned with in `pin_compatible` or the run exports
 
     def to_json(self) -> dict:
         return asdict(self) | {"recipe_dir": str(self.recipe_dir)}
@@ -73,6 +74,18 @@ def _requirements(recipe: dict) -> dict[str, list]:
         for items in (test.get("requirements") or {}).values():
             reqs["test"] += items or []
     return reqs
+
+
+def _bounds(recipe: dict) -> dict[str, str]:
+    """Package -> how many version parts a `pin_compatible` or a `pin_subpackage` in the run exports keeps (`x.x`)."""
+    exports = (recipe.get("requirements") or {}).get("run_exports") or []
+    exports = [item for items in exports.values() for item in items or []] if isinstance(exports, dict) else exports
+    found = {}
+    for item in [i for items in _requirements(recipe).values() for i in items] + exports:
+        for kind, pin in item.items() if isinstance(item, dict) else ():
+            if not pin.get("exact") and (kind == "pin_compatible" or item in exports):
+                found[pin["name"]] = pin.get("upper_bound", "x")  # (rattler-build's default)
+    return found
 
 
 def _all_sources(recipe: dict) -> list[dict]:
@@ -143,6 +156,7 @@ def render_recipe(config: Config, recipe_dir: Path, platform: str | None, varian
             tests=len(o["recipe"].get("tests") or []),
             license=(o["recipe"].get("about") or {}).get("license"),
             license_files=_list((o["recipe"].get("about") or {}).get("license_file")),
+            bounds=_bounds(o["recipe"]),
         )
         for o, reqs in zip(outputs, requirements)
     ]

@@ -1,5 +1,6 @@
 """Checks on the rendered recipes of a repo. Each problem names its rule."""
 
+import re
 from collections import defaultdict
 
 from . import pins
@@ -72,6 +73,21 @@ def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> l
                 output,
                 f"{output.name} {output.version} has no pin in {config.variant_config.name}; add one as wide as it stays compatible (1.* or 1.2.*)",
             )
+
+    # One strictness per package: what is built against 1.4 with a pin of 1.*
+    # must not ask for 1.4.* at runtime, or old and new builds cannot be
+    # installed together once 1.5 is there. So `pin_compatible` and the run
+    # exports keep as many version parts as the pin.
+    for output in outputs:
+        for name, bound in sorted(output.bounds.items()) if output.build_for else ():
+            keeps = pins.width(pinned.get(pins.key(name), []))
+            if keeps and re.fullmatch(r"x(\.x)*", bound or "") and len(bound.split(".")) != keeps:
+                problem(
+                    "pin-width",
+                    output,
+                    f"{output.name} pins {name} with upper_bound='{bound}', but {config.variant_config.name} pins it to {pinned[pins.key(name)][0]}; "
+                    f"use upper_bound='{'.'.join('x' * keeps)}', or change the pin",
+                )
 
     # The lists of packages whose code ends up in others only name packages
     # that exist (`verify` checks them against the files of each built one).
