@@ -99,6 +99,9 @@ def verify(packages: dict[str, dict], static: tuple[str, ...] = (), header_only:
             problem("code-list", file, f"is {is_kind.replace('_', '-')} by its files; add {name} to `{is_kind}` in emforge.toml")
         elif is_listed and not is_kind and files:
             problem("code-list", file, f"is in `{is_listed}` in emforge.toml but its files do not say so; take {name} out of the list")
+        # What is built with such a package takes its license along, from here.
+        if is_kind and not any(f.startswith(f"share/licenses/{name}/") for f in files):
+            problem("license-installed", file, f"is {is_kind.replace('_', '-')} but installs no license; copy its license files into $PREFIX/share/licenses/{name}/ in the build script")
         if not wasm:
             continue
 

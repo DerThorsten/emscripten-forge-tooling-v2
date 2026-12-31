@@ -16,6 +16,7 @@ from .api import (  # noqa: E402  (Error has to exist first)
     copy_packages,
     delete,
     dependents,
+    licenses,
     lint,
     list_packages,
     migrate,

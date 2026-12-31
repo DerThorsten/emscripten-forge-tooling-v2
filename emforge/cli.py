@@ -107,6 +107,24 @@ def dependents(*names: str, platform: str | None = None, common: Common = Common
 
 
 @app.command
+def licenses(*names: str, platform: str | None = None, common: Common = Common()):
+    """Show the licenses of the code inside NAMES (default: every package that has some).
+
+    The code of a static or header-only package (the lists `static` and
+    `header_only` of emforge.toml) ends up inside what is built with it,
+    directly or through other such packages. Printed are the packages to look
+    at: those with a library inside whose copyleft license (LGPL < GPL < AGPL)
+    is stronger than what the package names as its own license. `--json` has
+    every package with its `license`, what is `linked` into it and the `flags`.
+    A hint for a person: only the names of the licenses are compared. A name is
+    a package name or a folder with recipes.
+    """
+    found = api.licenses(*names, platform=platform, config=common.config)
+    lines = [f"{e['package']} ({e['license']}): " + ", ".join(f"{n} ({e['linked'][n]})" for n in e["flags"]) for e in found if e["flags"]]
+    _emit(common, found, lines + [f"{len(lines)} of {len(found)} package(s) with linked code to look at"])
+
+
+@app.command
 def order(*names: str, platform: str | None = None, common: Common = Common()):
     """Print NAMES (default: all packages) in the order they have to be built.
 
@@ -353,8 +371,8 @@ def verify(common: Common = Common()):
     Do build string and dependencies say what a package was built against
     (emscripten ABI and flavor, Python version)? Is a package with static
     libraries named `-static`, and are it and the header-only packages in
-    the lists `static` and `header_only` of emforge.toml? Run it after
-    `build` and before `upload`.
+    the lists `static` and `header_only` of emforge.toml, with their license
+    in share/licenses/<name>? Run it after `build` and before `upload`.
     """
     result = api.verify(config=common.config)
     lines = [f"{p['package']}: [{p['rule']}] {p['message']}" for p in result["problems"]]

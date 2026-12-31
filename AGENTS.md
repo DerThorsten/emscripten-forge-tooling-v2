@@ -62,8 +62,22 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `bump`, `migrate`, `automerge`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `licenses`, `bump`, `migrate`, `automerge`,
 `port add`, `port status`, `port update`.
+
+- Licenses of linked code. The code of a static or header-only package (the
+  lists `static` and `header_only` of emforge.toml) is inside what is built
+  with it, so its license goes along: such a package installs its license
+  files into `share/licenses/<name>/` (`verify`: `license-installed`), and a
+  package with one of them in `host` has `${{ PREFIX }}/share/licenses/*/*`
+  in its `license_file` (`lint`: `license`), which rattler-build copies into
+  `info/licenses/<name>/` of the built package. That takes every license in
+  the host environment, also of a library that is not linked; and the build
+  fails if there is none (a static package built before this rule).
+  `licenses` shows, from the rendered recipes, what is linked into each
+  package (through any number of listed packages) and flags a linked license
+  with a stronger copyleft (LGPL < GPL < AGPL; of `A OR B` the weaker) than
+  the package names itself. It compares names only and always exits with 0.
 
 - `port add` applies the ad-hoc fixes in `FIXES` of
   `emforge/port.py` to the copied `recipe.yaml` and reports each one that
@@ -392,6 +406,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
 - `emforge/bump.py`: version updates of one recipe or update group (what `bump` does).
 - `emforge/migrate.py`: raises a recipe's build number and says which pins changed (for `migrate`).
 - `emforge/lint.py`: rules checked on the rendered recipes.
+- `emforge/linked.py`: which static and header-only packages end up in a package, and their licenses (for `licenses`).
 - `emforge/pins.py`: reads the pins of the variant file; does a version fit one.
 - `emforge/verify.py`: rules checked on built packages.
 - `emforge/sizes.py`: extracted size of a package, and the tables of `sizes`.
@@ -415,8 +430,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   `build` treat all versions of a name together. `bump --pull-requests` names
   the branch after the package, so if two such recipes go to the same version
   only the first gets a pull request.
-- `lint` works on recipes, before a build; it has five rules
-  (`duplicate-package`, `noarch-in-wasm`, `test-with`: every name is a package
+- `lint` works on recipes, before a build; it has six rules (`license`: above;
+  `duplicate-package`, `noarch-in-wasm`, `test-with`: every name is a package
   of another recipe, and every native recipe lists at least one; `pin`: every
   wasm package has a pin in the variant file, which may be behind the version
   we build (a new version is published first, what uses it follows when the
@@ -424,15 +439,16 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   emforge.toml only name packages that a recipe produces).
 - emforge.toml lists the packages whose code ends up inside what is built
   with them: `static` (static libraries, and packages without files that only
-  require some) and `header_only`. Rebuilds and licenses are to follow these
-  lists (planned). `verify` keeps them true.
+  require some) and `header_only`. Licenses follow these lists; rebuilds are
+  to (planned). `verify` keeps them true.
 - `verify` works on the built packages in the output folder, after the build
   and before the upload (`abi-pin`, `abi-flavor`, `abi-version`, `python-abi`,
   `python-build-string`; `static-name`: a wasm package with `.a` files in
   `lib/`, outside a Python or R package, is named `-static`, so the plain name
   is left to a shared build; `code-list`: a wasm or noarch package with a `lib*.a` file
   is in `static`, one with headers and no `.so`, `.wasm`, Python or R files is
-  in `header_only`, and a listed package has such files or none): it reads
+  in `header_only`, and a listed package has such files or none;
+  `license-installed`: above): it reads
   each `.conda` with the standard library
   (zstd: Python >= 3.14). A package counts as a Python package when it
   installs into `lib/pythonX.Y/site-packages`. It cannot see inside the
