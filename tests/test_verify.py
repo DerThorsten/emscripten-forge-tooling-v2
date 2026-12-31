@@ -13,8 +13,9 @@ PY314 = "python_abi 3.14.* *_cp314"
 NUMPY = ["lib/python3.14/site-packages/numpy/__init__.py", "lib/python3.14/site-packages/numpy/core.so"]
 
 
-def package(name="foo-static", build="h123_0", subdir="emscripten-wasm32", depends=(), files=(), **extra):
-    return {"name": name, "version": "1.0", "build": build, "subdir": subdir, "depends": list(depends), "files": list(files)} | extra
+def package(name="foo-static", build="h123_0", subdir="emscripten-wasm32", depends=(), files=(), licensed=True, **extra):
+    files = list(files) + ([f"share/licenses/{name}/LICENSE"] if files and licensed else [])
+    return {"name": name, "version": "1.0", "build": build, "subdir": subdir, "depends": list(depends), "files": files} | extra
 
 
 def rules(*packages, static=("foo-static", "bar-static", "libtorch-static", "meta-static", "h3-py"), header_only=("headers",)):
@@ -74,6 +75,9 @@ def test_static_and_header_only_packages_are_listed_and_named():
     # listed, but the files say something else
     assert rules(package(depends=[ABI], files=["lib/libfoo.so", "include/foo.h"])) == ["code-list"]
     assert rules(package("headers", depends=[ABI], files=archive)) == ["code-list", "static-name"]
+    # what is built with them takes their license along, from share/licenses/<name>
+    assert rules(package(depends=[ABI], files=archive, licensed=False)) == rules(package("headers", files=header, licensed=False)) == ["license-installed"]
+    assert rules(package("tool", depends=[ABI], files=["bin/tool.wasm"], licensed=False)) == []
     # native packages are not looked at
     assert rules(package("clang", subdir="linux-64", files=["lib/libclang.a", "include/clang.h"])) == []
 

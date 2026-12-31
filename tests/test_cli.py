@@ -319,6 +319,33 @@ def test_lint_pins(repo):
     assert problems() == {}
 
 
+def test_licenses(repo):
+    def add(name, about, host=""):
+        folder = repo / "recipes/recipes_wasm" / name
+        folder.mkdir()
+        (folder / "recipe.yaml").write_text(f"package: {{name: {name}, version: '1'}}\nrequirements: {{host: [{host}]}}\nabout: {{license: {about}}}\n")
+
+    def run(*command):
+        return json.loads(subprocess.run(["emforge", *command, "--json", "--config", str(config)], capture_output=True, text=True).stdout)
+
+    add("gpl-static", "GPL-3.0-or-later")
+    add("choice-static", "FTL OR GPL-2.0-only", host="gpl-static")
+    add("app", "MIT, license_file: [LICENSE, '${{ PREFIX }}/share/licenses/*/*']", host="choice-static")
+    add("gpl-app", "GPL-3.0-only", host="choice-static")
+    add("plain", "MIT")
+    config = repo / "emforge.toml"
+    config.write_text('static = ["gpl-static", "choice-static"]\n' + config.read_text())
+    # the code of gpl-static is in both apps, through choice-static; only app does not say so
+    inside = {"choice-static": "FTL OR GPL-2.0-only", "gpl-static": "GPL-3.0-or-later"}
+    assert run("licenses") == [
+        {"package": "app", "license": "MIT", "linked": inside, "flags": ["gpl-static"]},
+        {"package": "gpl-app", "license": "GPL-3.0-only", "linked": inside, "flags": []},
+    ]
+    assert [e["package"] for e in run("licenses", "gpl-app", "plain")] == ["gpl-app"]
+    # and only app takes the license files along
+    assert [(p["rule"], p["package"]) for p in run("lint")] == [("license", "gpl-app")]
+
+
 def test_lint_code_lists(repo):
     config = repo / "emforge.toml"
     config.write_text('static = ["liba", "gone-static"]\nheader_only = ["nope"]\n' + config.read_text())

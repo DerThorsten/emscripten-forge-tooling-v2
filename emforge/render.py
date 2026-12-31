@@ -38,9 +38,15 @@ class Output:
     all_sources: list[dict] = field(default_factory=list)  # every source, as in the rendered recipe (patches, git, path)
     extra: dict = field(default_factory=dict)  # the recipe's `extra` section
     tests: int = 0  # how many tests the package has (generic-testing counts)
+    license: str | None = None  # `about: license`
+    license_files: list[str] = field(default_factory=list)  # `about: license_file`
 
     def to_json(self) -> dict:
         return asdict(self) | {"recipe_dir": str(self.recipe_dir)}
+
+
+def _list(value) -> list[str]:
+    return [value] if isinstance(value, str) else list(value or [])
 
 
 def _names(items) -> list[str]:
@@ -135,6 +141,8 @@ def render_recipe(config: Config, recipe_dir: Path, platform: str | None, varian
             all_sources=_all_sources(o["recipe"]),
             extra=o["recipe"].get("extra") or {},
             tests=len(o["recipe"].get("tests") or []),
+            license=(o["recipe"].get("about") or {}).get("license"),
+            license_files=_list((o["recipe"].get("about") or {}).get("license_file")),
         )
         for o, reqs in zip(outputs, requirements)
     ]

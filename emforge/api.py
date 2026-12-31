@@ -22,7 +22,7 @@ from zipfile import BadZipFile
 import networkx as nx
 from rattler import BuildString, MatchSpec, PackageRecord, Version, VersionSpec
 
-from . import Error, github, pins, port
+from . import Error, github, linked, pins, port
 from . import bump as bump_rules
 from . import config as config_module
 from . import migrate as migration
@@ -91,6 +91,20 @@ def dependents(*names: str, platform: str | None = None, config=CONFIG) -> list[
     """
     config, outputs, graph = _load(config, platform)
     return build_order(graph, graph_dependents(graph, _package_names(config, outputs, names)))
+
+
+def licenses(*names: str, platform: str | None = None, config=CONFIG) -> list[dict]:
+    """The licenses of the code inside `names` (default: every package that has some).
+
+    Per package: its own `license`, `linked` (each static or header-only
+    package it is built with, directly or through other such packages, and
+    its license) and `flags`: the linked ones with a stronger copyleft license
+    (LGPL < GPL < AGPL) than the package names itself. A hint for a person;
+    only license names are compared. A name is a package name or a folder.
+    """
+    config, outputs, _ = _load(config, platform)
+    wanted = set(_package_names(config, outputs, names))
+    return [entry for entry in linked.licenses(config, outputs) if not wanted or entry["package"] in wanted]
 
 
 def order(*names: str, platform: str | None = None, config=CONFIG) -> list[str]:

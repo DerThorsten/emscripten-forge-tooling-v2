@@ -7,6 +7,9 @@ from .config import Config
 from .render import Output
 
 
+LICENSES = "${{PREFIX}}/share/licenses/"  # where static and header-only packages install their license
+
+
 def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> list[dict]:
     """`all_platforms`: `outputs` are those of every platform, so a package that is not there does not exist."""
     problems = []
@@ -74,6 +77,21 @@ def lint(config: Config, outputs: list[Output], all_platforms: bool = True) -> l
     # that exist (`verify` checks them against the files of each built one).
     for name in sorted({*config.static, *config.header_only} - set(producers)) if all_platforms else []:
         problems.append({"rule": "code-list", "package": name, "recipe_dir": str(config.root), "message": f"{name} is in `static` or `header_only` in emforge.toml, but no recipe produces it"})
+
+    # The code of a static or header-only package is inside what is built with
+    # it, so its license has to be in there too: it installs its license into
+    # share/licenses/<name> (`verify` checks that), and what is built with it
+    # takes all of them along.
+    listed = {*config.static, *config.header_only}
+    for output in outputs:
+        inside = sorted(listed & set(output.requirements["host"]))
+        if output.build_for and inside and output.name not in listed and not any(LICENSES in f.replace(" ", "") for f in output.license_files):
+            problem(
+                "license",
+                output,
+                f"{output.name} is built with {', '.join(inside)}, whose code ends up in it; "
+                "add `- ${{ PREFIX }}/share/licenses/*/*` to `license_file` in `about`",
+            )
 
     unique = {(p["rule"], p["package"], p["recipe_dir"]): p for p in problems}
     return sorted(unique.values(), key=lambda p: (p["recipe_dir"], p["rule"], p["package"]))
