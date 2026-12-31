@@ -333,12 +333,19 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     package. `blocked` recipes require a version the package no longer has;
     they are not rebuilt. When nothing is left the file is `finished`.
 
+    Also lists the pins that are behind: a newer version of the package is
+    built than its pin takes (`waiting` until it is on the channel).
+
     Parameters
     ----------
     names
         Only these: package names, or folders with recipes (default: all).
     pull_requests
-        Also open one that deletes each finished migration file.
+        Also open one that deletes each finished migration file, and one
+        per recipe with pins that are behind (branch pin/<package>-<hash>):
+        it moves the pins and adds the migration files, and a person merges
+        it (label `automerge` only if nothing else is built with the
+        package; closing it declines that pin).
         Open one pull request per ready recipe that raises its build number,
         with the labels `migration` and `automerge` (the repo must have them), from a branch
         migrate/<package>-<hash of version and variants>. A branch that has
@@ -358,6 +365,8 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     for m in result["migrations"]:
         lines.append(f"migration {m['file']} ({m['package']}, {m['date']}): {m['status']}, {len(m['stale'])} recipe(s) left" + (f" ({m['reason']})" if "reason" in m else ""))
         lines += [f"  blocked: {b['recipe']} requires {b['requires']}" for b in m["blocked"]]
+    for p in result["pins"]:
+        lines.append(f"pin {p['package']} {p['old']} -> {p['new']}: {p.get('status', 'behind')}" + (f" ({p['reason']})" if "reason" in p else ""))
     _emit(common, result, lines or ["nothing is missing"])
     if any(r["status"] == "failed" for r in result["recipes"] + result["migrations"]):
         raise SystemExit(1)

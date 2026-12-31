@@ -16,6 +16,7 @@ import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timezone
 from http.client import HTTPException
 from pathlib import Path
 from zipfile import BadZipFile
@@ -417,6 +418,13 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     not needed any more (the packages are there, or the pin or version
     changed), which are closed. Native packages are only known for the platform
     this runs on; their pull requests are only opened and closed on Linux.
+
+    `pins`: the pins that do not take the newest version we build (`package`,
+    `old`, `new`, `recipe`); `waiting` until that version is on the channel.
+    With `pull_requests` each recipe gets one pull request (branch
+    pin/<package>-<hash>) that moves its pins and adds a migration file per
+    package, for a person to merge; it has the label `automerge` only if
+    nothing else is built with the packages. A closed one declines that pin.
     """
     config, outputs, graph = _load(config, None)
     wanted = set(_package_names(config, outputs, names) or graph)
@@ -433,6 +441,7 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     for _ in range(2):  # (again for those not found: one lost answer must not start a rebuild)
         asked = sorted(files)
         files = {file for file, there in zip(asked, _present(config, asked)) if not there}
+    behind = _behind(config, outputs, files)
     # What a migration file asks to rebuild is treated as if it was not there.
     migrations, stale = _stale(config, outputs, files)
     files |= set(stale)
@@ -505,7 +514,15 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
             opened += result["status"] in ("opened", "would open")
         entries += [entry | result for entry in found]
         if result["status"] == "failed":
-            return {"recipes": entries, "closed": [], "migrations": migrations}
+            return {"recipes": entries, "closed": [], "migrations": migrations, "pins": behind}
+
+    # A pin that is behind: one pull request per recipe moves its pins and adds the migration files.
+    for recipe in dict.fromkeys(e["recipe"] for e in behind) if pull_requests else []:
+        group = [e for e in behind if e["recipe"] == recipe and "status" not in e]
+        if group:
+            result = _pin_pull_request(config, runner, graph, outputs, group, base, existing)
+            for entry in group:
+                entry |= result
 
     # A finished migration file is deleted, by a pull request of its own.
     for entry in migrations if pull_requests else []:
@@ -533,7 +550,62 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
         if old["headRefName"].startswith("migrate/") and old["headRefName"] not in needed and old["author"]["login"] == config.bot:
             github.close(runner, config.root, old["number"], "Not needed any more: the packages are on the channel, or the pin or the version changed.")
             closed.append({key: old[key] for key in ("number", "title", "url")})
-    return {"recipes": entries, "closed": closed, "migrations": migrations}
+    return {"recipes": entries, "closed": closed, "migrations": migrations, "pins": behind}
+
+
+def _behind(config, outputs: list[Output], missing: set) -> list[dict]:
+    """The pins (one value) that do not take the newest version we build: `package`, `old`, `new`, `recipe`.
+
+    `waiting` while that version is not on the channel: it is published first.
+    """
+    pinned = pins.read(config)
+    found = []
+    for name in sorted({o.name for o in outputs if o.build_for}):
+        old = pinned.get(pins.key(name), [])
+        mine = [o for o in outputs if o.name == name and o.build_for]
+        newest = max((o.version for o in mine), key=Version)
+        if len(old) != 1 or pins.fits(old, newest):
+            continue
+        new = [o for o in mine if o.version == newest]
+        entry = {"package": name, "old": old[0], "new": pins.value(newest, pins.width(old)), "recipe": os.path.relpath(new[0].recipe_dir, config.root)}
+        if any((o.platform, _file_name(o)) in missing for o in new):
+            entry |= {"status": "waiting", "reason": f"{newest} is not on the channel yet"}
+        found.append(entry)
+    return found
+
+
+def _pin_pull_request(config, runner: Runner, graph, outputs: list[Output], group: list[dict], base: str, existing: dict) -> dict:
+    """Move the pins of `group` (those of one recipe) and add their migration files, in one pull request; returns the status.
+
+    It gets the label `automerge` only if nothing else is built with these packages.
+    """
+    names = [e["package"] for e in group]
+    new = {e["package"]: e["new"] for e in group}
+    branch = f"pin/{min(names, key=len)}-{hashlib.sha256(repr(sorted(new.items())).encode()).hexdigest()[:8]}"
+    if branch in existing:
+        return {"status": "skipped", "reason": f"has a pull request already ({existing[branch]})"}
+    own = {o.name for o in outputs if os.path.relpath(o.recipe_dir, config.root) == group[0]["recipe"]}
+    rebuilt = sorted(graph_dependents(graph, names) - own)
+    title = "pin: " + ", ".join(f"{e['package']} {e['old']} -> {e['new']}" for e in group)
+    body = (
+        "A newer version than the pin is on the channel. This moves the pin and adds the migration file; after the merge, "
+        '"Migrate" rebuilds what is built with it.\n\n'
+        + (f"{len(rebuilt)} package(s) need it, directly or not: {', '.join(rebuilt[:30])}{' ...' if len(rebuilt) > 30 else ''}\n\n" if rebuilt else "Nothing else is built with it.\n\n")
+        + "Close this pull request to stay with the old version. If it waits for more than a day, set `date` in the migration file to the day of the merge.\n"
+    )
+    files = [config.root / "migrations" / f"{name}.yaml" for name in names]
+    result = {"branch": branch, "title": title}
+    try:
+        if not runner.dry_run:
+            pins.write(config, new)
+            for name, file in zip(names, files):
+                file.parent.mkdir(exist_ok=True)
+                file.write_text(f"package: {name}\ndate: {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n")
+        labels = ("migration",) if rebuilt else ("migration", github.AUTOMERGE)
+        github.open_pull_request(runner, config.root, base, branch, [config.variant_config, *files], title, body, labels=labels)
+    except Error as error:
+        return result | {"status": "failed", "reason": str(error)}
+    return result | {"status": "would open" if runner.dry_run else "opened"}
 
 
 def _stale(config, outputs: list[Output], missing: set) -> tuple[list[dict], dict]:
