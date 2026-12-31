@@ -30,6 +30,12 @@ def read(config: Config) -> dict[str, list[str]]:
     return found
 
 
+def width(values: list[str]) -> int | None:
+    """How many version parts a pin keeps: 1 for `1.*`, 2 for `1.6.*` and `1.6`. None for a range or `*`."""
+    spec = values[0].split()[0] if values else ""
+    return len(spec.removesuffix(".*").split(".")) if re.fullmatch(r"[\w!]+(\.\w+)*(\.\*)?", spec) else None
+
+
 def fits(values: list[str], version: str) -> bool:
     """Is `version` one that a pin with these values takes? `1.3` takes 1.3.2 too."""
 
