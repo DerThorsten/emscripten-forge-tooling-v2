@@ -329,7 +329,7 @@ def test_pin(repo):
         command = ["emforge", "pin", *arguments, "--json", "--config", str(repo / "emforge.toml")]
         return {c["package"]: (c["old"], c["new"]) for c in json.loads(subprocess.run(command, capture_output=True, text=True).stdout)}
 
-    add("young", "0.3.1")
+    add("young", "0.3_1")  # (as R packages count)
     add("commit", "31c1ad3")
     add("strict", "1.6.2")
     variant = repo / "variant.yaml"
