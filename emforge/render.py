@@ -127,6 +127,8 @@ def render_command(config: Config, recipe_dir: Path, platform: str | None, varia
             cmd += ["--variant", f"{key}={value}"]
     if config.variant_config.is_file():
         cmd += ["--variant-config", str(config.variant_config)]
+    if platform and config.pins and config.pins.is_file():  # (not for native recipes)
+        cmd += ["--variant-config", str(config.pins)]
     for channel in config.channels:
         cmd += ["--channel", channel]
     return cmd + ["--output-dir", str(config.output_dir)]

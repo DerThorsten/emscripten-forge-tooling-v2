@@ -41,6 +41,10 @@ class Config:
     static: tuple[str, ...] = ()  # static libraries (and packages that only require some)
     header_only: tuple[str, ...] = ()
     bot: str | None = None  # login of the account that opens version updates and migrations
+    # A second variant file with the pins of our wasm packages, used for wasm
+    # recipes only: a native recipe that needs a `zlib` or `sed` is not built
+    # with ours. Without it the pins are in `variant_config`, for all recipes.
+    pins: Path | None = None
 
 
 def load(path: Path) -> Config:
@@ -55,6 +59,7 @@ def load(path: Path) -> Config:
         static=tuple(data.get("static", [])),
         header_only=tuple(data.get("header_only", [])),
         bot=data.get("bot"),
+        pins=root / data["pins"] if "pins" in data else None,
         port=port
         and Port(
             (root / port["source"]).resolve(),

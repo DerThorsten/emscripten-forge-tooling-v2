@@ -119,7 +119,7 @@ def pin(*names: str, config=CONFIG, dry_run: bool = False) -> list[dict]:
     for name in sorted(wanted or (n for n in versions if pins.key(n) not in pinned)):
         old = pinned.get(pins.key(name))
         if old is not None and len(old) != 1:
-            raise Error(f"error: {name} has {len(old)} values in {config.variant_config.name} (a build per value); change it there by hand")
+            raise Error(f"error: {name} has {len(old)} values in {pins.file(config).name} (a build per value); change it there by hand")
         newest = max(versions[name], key=Version)
         new = pins.value(newest, pins.width(old) if old else None)
         if not (old and pins.fits(old, newest)):
@@ -366,7 +366,7 @@ def _bump_pull_request(config, runner: Runner, recipes: dict, unit: list[dict], 
     body = (
         (f"{PATCHES_TO_FIX} (tried on the new source):\n\n{''.join(problems)}\n" if problems else "")
         + (
-            f"**Newer than the pin** in {config.variant_config.name}: {', '.join(pinned)}. The new version is published next to the old one; "
+            f"**Newer than the pin** in {pins.file(config).name}: {', '.join(pinned)}. The new version is published next to the old one; "
             "what is built with it keeps the old one until the pin changes.\n\n"
             if pinned
             else ""
@@ -602,7 +602,7 @@ def _pin_pull_request(config, runner: Runner, graph, outputs: list[Output], grou
                 file.parent.mkdir(exist_ok=True)
                 file.write_text(f"package: {name}\ndate: {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n")
         labels = ("migration",) if rebuilt else ("migration", github.AUTOMERGE)
-        github.open_pull_request(runner, config.root, base, branch, [config.variant_config, *files], title, body, labels=labels)
+        github.open_pull_request(runner, config.root, base, branch, [pins.file(config), *files], title, body, labels=labels)
     except Error as error:
         return result | {"status": "failed", "reason": str(error)}
     return result | {"status": "would open" if runner.dry_run else "opened"}
@@ -861,7 +861,7 @@ def _one_value(config, wanted: list[str]) -> dict[str, str]:
     if not wanted:
         return {}
     config, outputs, _ = _load(config, None)
-    text = config.variant_config.read_text() if config.variant_config.is_file() else ""
+    text = pins.text(config)
     result = {}
     for item in wanted:
         key, _, value = item.partition("=")

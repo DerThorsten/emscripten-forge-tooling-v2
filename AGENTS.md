@@ -443,6 +443,12 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
 - `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/linked.py`: which static and header-only packages end up in a package, and their licenses (for `licenses`).
 - `emforge/pins.py`: reads the pins of the variant file; does a version fit one, how many version parts does one keep.
+  With `pins = "pins.yaml"` in `emforge.toml` the pins of our wasm packages
+  are in that second variant file, which rattler-build only gets for wasm
+  recipes: a native recipe that needs `zlib` or `sed` is not built with ours,
+  and such a pin is not part of its hash. `pin`, `lint` and `migrate` read
+  both files and write that one. Build tools of a wasm recipe still get the
+  pins (rattler-build applies a key to `build` and `host`).
 - `emforge/verify.py`: rules checked on built packages.
 - `emforge/sizes.py`: extracted size of a package, and the tables of `sizes`.
 - `emforge/report.py`: the warnings and the Markdown of `report`.
