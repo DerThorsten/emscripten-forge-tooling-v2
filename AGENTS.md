@@ -338,6 +338,19 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   uploads the packages of each recipe as soon as it is built, so a long or
   failing build later in the run does not hold them back. A package with a
   problem is not uploaded and its build counts as failed.
+- `build --since <ref> --reuse <workflow file>` does not build a recipe again
+  (status `reused`) whose packages that workflow built when it tested a pull
+  request merged since the ref. It downloads the artifacts `packages-*` of
+  the last successful run on each such pull request (not from a fork) into
+  `output/reuse` and takes a recipe's packages from there only if all that
+  the channel lacks are there under the file names the recipe renders to
+  now, each with GitHub's attestation that a run of that workflow in this
+  repo built it (`gh attestation verify`; the workflow signs with
+  `actions/attest-build-provenance`). They are then checked and uploaded
+  like packages built here. prefix.dev only takes an attestation signed by
+  the run that uploads, so `--attestation` makes that one as before: it says
+  who published the file; who built it is what GitHub's attestation says.
+  If nothing can be downloaded everything is built.
 - `sizes` reports the size of each built package (not of those that a native
   recipe produces, also if they are noarch) and its extracted size: the
   regular files in the `pkg-` archive, so what it installs; not the metadata

@@ -169,6 +169,7 @@ def build(
     extra: Annotated[list[str], Parameter(name="--extra", allow_leading_hyphen=True)] = [],
     upload: list[str] = [],
     attestation: bool = False,
+    reuse: str | None = None,
     common: Common = Common(),
 ):
     """Build packages in dependency order; exits with code 1 if a build failed.
@@ -219,10 +220,18 @@ def build(
     attestation
         With --upload: generate a sigstore attestation; only works in CI with
         trusted publishing.
+    reuse
+        With --since: the file name of the workflow that tests pull requests,
+        e.g. test-recipes.yaml. A recipe is not built again if that workflow
+        built its packages for a pull request (not from a fork) merged since
+        then: they must have the file names the recipe renders to now and
+        GitHub's attestation that a run of that workflow in this repo built
+        them. They are checked and uploaded like packages built here.
     """
     result = api.build(
         upload=upload,
         attestation=attestation,
+        reuse=reuse,
         *names,
         since=since,
         with_dependents=with_dependents,

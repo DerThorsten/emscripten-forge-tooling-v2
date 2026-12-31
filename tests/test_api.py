@@ -198,6 +198,34 @@ def test_build_uploads_after_each_recipe(config, tmp_path):
     assert all(b["uploaded"] for b in result["builds"])
 
 
+def test_build_reuses_what_a_pull_request_built(config, tmp_path, monkeypatch):
+    """`--reuse`: no build of a recipe whose packages the test workflow built and signed; they are still uploaded."""
+    config.write_text(config.read_text().replace("https://prefix.dev/emscripten-forge/does-not-exist", (tmp_path / "channel").as_uri()))
+    signed = set()
+
+    def tested_packages(runner, root, workflow, since, folder):  # the test run built `liba` only
+        assert (workflow, since) == ("test.yaml", "HEAD~1")
+        path = folder / "1" / "packages-x" / "emscripten-wasm32" / "liba-1.0-h0_0.conda"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    monkeypatch.setattr(emforge.github, "tested_packages", tested_packages)
+    monkeypatch.setattr(emforge.github, "signed_by", lambda runner, root, file, workflow: file.name in signed)
+    monkeypatch.setattr(emforge.api, "_file_name", lambda output: f"{output.name}-1.0-h0_0.conda")
+    monkeypatch.setattr(emforge.api, "_changed_names", lambda config, runner, outputs, since: [])
+
+    def statuses():
+        result = emforge.build("liba", "pkgc", since="HEAD~1", platform="emscripten-wasm32", upload=["all"], reuse="test.yaml", dry_run=True, config=config)
+        return {Path(b["recipe"]).name: (b["status"], bool(b["uploaded"])) for b in result["builds"]}
+
+    # not signed by the workflow: built
+    assert set(statuses().values()) == {("would build", True)}
+    signed.add("liba-1.0-h0_0.conda")
+    found = statuses()
+    assert found.pop("liba") == ("reused", True)
+    assert set(found.values()) == {("would build", True)}
+
+
 def test_a_folder_stands_for_its_recipes(config):
     # one recipe, by its folder (the folder name is not the package name)
     folder = "recipes/recipes_wasm/group/nested/folder-name-is-not-the-package-name"
