@@ -720,6 +720,38 @@ def automerge(*, limit: int = 10, config=CONFIG, dry_run: bool = False) -> dict:
     return result
 
 
+def rerun(*workflows: str, hours: int = 24, attempts: int = 10, config=CONFIG, dry_run: bool = False) -> dict:
+    """Run again the jobs that failed only because GitHub had no machine for them (Mac runners).
+
+    Of the runs of `workflows` (file names) that failed in the last `hours`:
+    `rerun` lists those whose failed jobs all never got a machine, `left`
+    the others with such a job, each with the `reason`. A run is left if it
+    is not current (see `github.failed_runs`: nobody waits for it any more),
+    if another job of it really failed, or after `attempts` tries.
+    """
+    config = config_module.load(Path(config))
+    runner = Runner(dry_run)
+    since = datetime.fromtimestamp(time.time() - hours * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = {"rerun": [], "left": []}
+    for workflow in workflows:
+        for run in github.failed_runs(runner, config.root, workflow, since):
+            if not run["stranded"]:
+                continue
+            entry = {"run": run["id"], "workflow": workflow, "branch": run["head_branch"], "url": run["html_url"], "jobs": run["stranded"]}
+            if not run["current"]:
+                reason = "a newer commit, or the pull request is closed"
+            elif run["other"]:
+                reason = f"{', '.join(run['other'])} failed too"
+            elif run["run_attempt"] >= attempts:
+                reason = f"tried {run['run_attempt']} times"
+            else:
+                github.rerun_failed(runner, config.root, run["id"])
+                result["rerun"].append(entry)
+                continue
+            result["left"].append(entry | {"reason": reason})
+    return result
+
+
 def _not_ready(config, runner: Runner, outputs: list[Output], graph, bump: dict, bumps: list[dict]) -> str | None:
     """Why this pull request must not be merged now; None if it can be. `bumps`: all open ones with the label."""
     if bump["isCrossRepository"]:
