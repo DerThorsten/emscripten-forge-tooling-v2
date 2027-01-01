@@ -3,40 +3,43 @@
 The `emforge` Python package and CLI that builds, tests, uploads, ports and
 migrates emscripten-forge packages. Recipes live in a different repo.
 
-Status: early rewrite. If something below says "planned", it does not exist yet.
+Status: early rewrite.
 
 ## The repos
 
 - `emscripten-forge-tooling-v2` (this one): the `emforge` package. No recipes.
-- `emscripten-forge-recipes-v2`: recipes, `variant.yaml`, channel config, CI
-  workflows, the website (`docs/`).
-- `emscripten-forge-migrations-v2`: no longer part of the design (it was meant
-  for migration definitions and state files; see "No state" below).
+- `emscripten-forge-recipes-v2`: recipes, `emforge.toml` (channels and the
+  other config), `variant.yaml`, `pins.yaml`, migration files
+  (`migrations/`), `ported/`, `notes/`, CI workflows, the website (`docs/`).
 
 The old monorepo `emscripten-forge/recipes` (tooling in `emci/`) is the thing
-being replaced. Fixes are still carried over from it with `emforge port` (planned).
+being replaced. Fixes are still carried over from it with `emforge port`.
 
 ## Design rules
 
 - Keep it simple. Less code is better.
 - Logic lives in `emforge`; CI workflows only call `pixi run emforge ...`.
-  Nothing may depend on GitHub except one small adapter.
+  Nothing may depend on GitHub except `emforge/github.py` and the identity
+  in `emforge/prefix.py`.
 - Do not reimplement what rattler-build / py-rattler already do (rendering,
   variants, run exports, solving). Call them.
 - A recipe is identified by its rendered package name, never by its folder name.
   Recipes may be nested at any depth. Where a command takes package names
-  (`list`, `build`, `order`, `dependents`) it also takes folders: a folder
+  (`list`, `status`, `build`, `order`, `dependents`, `pin`, `licenses`,
+  `bump`, `migrate`) it also takes folders: a folder
   stands for the packages of every recipe in it. It is turned into package
   names first; nothing after that knows about folders.
 - The dependency graph is built from rendered and solved recipes, with the same
   channel order as the build. Never from parsing raw `recipe.yaml`.
-- The channel and the variant file are config values passed in, never hardcoded.
+- The channel, the variant file and the pins file are config values passed
+  in (`emforge.toml`), never hardcoded.
 - No state. emforge keeps no file that says what was built, is in progress or
   is done: such a file can be wrong. What exists is asked from the channel
   (per package file, not its index), what should exist is rendered from the
   recipes, and the difference is what is left to do.
   A migration (`migrate`) is therefore not a thing of its own: it is a change
-  to `variant.yaml` (a library's new pin replaces the old one), followed by
+  to the pins (`pins.yaml`, or `variant.yaml` without a pins file: a library's
+  new pin replaces the old one), followed by
   building what is missing; its progress is that same difference. A migration
   file (`migrations/*.yaml`: a package and a date) is not state either: it is
   a rule, "what has this package's code inside and was built before this date
@@ -69,7 +72,8 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `licenses`, `pin`, `bump`, `migrate`, `automerge`, `rerun`,
 `port add`, `port status`, `port update`.
 
-- `pin` writes pins into the variant file. Without names: one for every wasm
+- `pin` writes pins into the pins file (`pins` of emforge.toml; without it
+  the variant file). Without names: one for every wasm
   package that has none, for the newest version we build, as wide as the
   major version (`0.3.*` for 0.x, `*` if the version is not a number); a
   stricter width is set by hand. With names: their pins move to the newest
@@ -132,7 +136,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   (`allow`: major (default), minor, patch, none, or a limit such as "<5";
   `repo`: where the tags are); the old `extra: skip-auto-updates: true`
   still opts out. Prereleases are never taken. It only changes files in the
-  working tree. It does not look at the pins in the variant file, and it
+  working tree. It does not change the pins (`migrate` does), and it
   cannot update a recipe whose version is computed or whose url needs more
   than the version (sqlite, python). `--limit N`: at most N recipes, the
   others are reported as `outdated`.
@@ -185,10 +189,11 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   `bump/<group>-<version>-<hash of its members>` (without the version if they
   have several), `<group> <old> -> <new> (10 of 37 recipes)`. Closing it
   declines the wave, so the group stops there until a newer version.
-  It gets the label `automerge`, unless its description starts with
-  `PATCHES_TO_FIX` or a package is a key of the variant file: then a person
-  looks at it and sets the label.
-  Not done: rebuilding dependents, the pins in the variant file, closing the
+  It gets the label `automerge`, unless a patch does not apply or could not
+  be tried (its description then starts with `PATCHES_TO_FIX` of `api.py`):
+  then a person looks at it and sets the label. A version newer than the
+  package's pin is named in the description; the pin follows with `migrate`.
+  Not done: rebuilding dependents, closing the
   pull request of a version when a newer one is proposed.
 - `migrate` lists the recipes with packages that are not on the channel
   (asked per file, as `status` does; twice, so that a lost answer does not
@@ -335,7 +340,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   because the wasm jobs see changed native recipes too and build those that
   the listed one needs; `--platform native` leaves wasm ones out.
 - `build` reports one entry per recipe build (`builds` in `--json`): status
-  (built, failed, skipped, not run), seconds, the packages it wrote, and its
+  (built, reused, failed, skipped, not run), seconds, the packages it wrote, and its
   log file `output/logs/<recipe folder>-<platform>.log`; a failed one also
   has the last 50 lines of the log (`log_tail`). It names the `flavor` if one
   was given, a native one the `machine` (Linux, Darwin), so that `report` can tell
@@ -446,8 +451,9 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
 ## Layout
 
 - `emforge/config.py`: reads `emforge.toml` (channels, upload channel, variant
-  file, recipe dirs and their platforms). `tests/data/repo/emforge.toml` is the
-  example.
+  file, pins file, recipe dirs and their platforms, `noarch_allowed`,
+  `static`, `header_only`, `bot`, `[port]`). `tests/data/repo/emforge.toml`
+  is the smallest example, the one of the recipes repo has everything.
 - `emforge/render.py`: finds `recipe.yaml` files and renders each with
   `rattler-build --render-only` (no solve, so it works on an empty channel).
 - `emforge/graph.py`: dependency graph by package name, dependents, build order.
@@ -458,7 +464,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   pull requests do not conflict. It only changes files in
   the working tree; it does not commit or open pull requests.
 - `emforge/bump.py`: version updates of one recipe or update group (what `bump` does).
-- `emforge/migrate.py`: raises a recipe's build number and says which pins changed (for `migrate`).
+- `emforge/migrate.py`: reads the migration files, raises a recipe's build number and says which pins changed (for `migrate`).
 - `emforge/lint.py`: rules checked on the rendered recipes.
 - `emforge/linked.py`: which static and header-only packages end up in a package, and their licenses (for `licenses`).
 - `emforge/pins.py`: reads the pins of the variant file; does a version fit one, how many version parts does one keep.
@@ -473,7 +479,8 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
 - `emforge/report.py`: the warnings and the Markdown of `report`.
 - `emforge/prefix.py`: deletes a package file from the prefix.dev channel, with
   an API key or the trusted-publishing identity of the GitHub workflow.
-- `emforge/github.py`: pull requests, with `git` and the `gh` command. This and
+- `emforge/github.py`: pull requests, workflow runs, their artifacts and
+  attestations, with `git` and the `gh` command. This and
   the identity in `prefix.py` are the only GitHub-specific code.
 - `emforge/runner.py`: the only place with outside effects; implements `--dry-run`.
 - `emforge/api.py`: the Python API, one function per command (also importable
@@ -504,11 +511,11 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   emforge.toml only name packages that a recipe produces).
 - emforge.toml lists the packages whose code ends up inside what is built
   with them: `static` (static libraries, and packages without files that only
-  require some) and `header_only`. Licenses follow these lists; rebuilds are
-  to (planned). `verify` keeps them true.
+  require some) and `header_only`. Licenses and the rebuilds of a migration
+  file follow these lists. `verify` keeps them true.
 - `verify` works on the built packages in the output folder, after the build
   and before the upload (`abi-pin`, `abi-flavor`, `abi-version`, `python-abi`,
-  `python-build-string`; `static-name`: a wasm package with `.a` files in
+  `python-build-string`; `static-name`: a wasm or noarch package with `.a` files in
   `lib/`, outside a Python or R package, is named `-static`, so the plain name
   is left to a shared build; `code-list`: a wasm or noarch package with a `.a` file in `lib/` or a
   `lib*.a` anywhere, outside a Python package (numpy's `libnpymath.a`),
@@ -524,5 +531,5 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   host and run: the target; noarch: everywhere). Solved information (run
   exports, which channel a dependency comes from) is not used yet; see
   `spike/README.md`.
-- No render cache: every command renders all recipes (about 2 s for the old
-  repo's 720 recipes on one platform).
+- No render cache: every command that looks at the recipes renders all of
+  them (about 2 s for the old repo's 720 recipes on one platform).

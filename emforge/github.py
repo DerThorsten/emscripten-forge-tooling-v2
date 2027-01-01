@@ -1,4 +1,4 @@
-"""Pull requests on GitHub, with `git` and the `gh` command line tool.
+"""Pull requests and workflow runs on GitHub, with `git` and the `gh` command line tool.
 
 `gh` uses its own login, or the token in `GH_TOKEN` (in a workflow).
 """

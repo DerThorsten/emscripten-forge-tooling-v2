@@ -401,7 +401,8 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     """Find the recipes whose packages are not on our channel, and open pull requests that rebuild them.
 
     After a pin in the variant file changed, these are the recipes built with
-    it. Nothing is remembered: the recipes are rendered and the channel is
+    it; a migration file adds what was built with its package before its
+    date. Nothing is remembered: the recipes are rendered and the channel is
     asked for every file, as `status` does.
 
     `recipes` has one entry per such recipe, in build order: its `packages`,
@@ -426,6 +427,10 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     pin/<package>-<hash>) that moves its pins and adds a migration file per
     package, for a person to merge; it has the label `automerge` only if
     nothing else is built with the packages. A closed one declines that pin.
+
+    `migrations`: one entry per migration file (see `_stale`), with the
+    recipes left (`stale`), the `blocked` ones and `status` running or
+    finished. With `pull_requests` one is opened that deletes a finished file.
     """
     config, outputs, graph = _load(config, None)
     wanted = set(_package_names(config, outputs, names) or graph)
@@ -1021,7 +1026,7 @@ def build(
     `missing`. rattler-build builds every variant of a recipe, so pass
     `--skip-existing=all` in `extra` to skip the variants that are there.
     The result has one entry per recipe build in `builds`: its `status`
-    (built, failed, skipped, not run), the `seconds` it took, its `log` file,
+    (built, reused, failed, skipped, not run), the `seconds` it took, its `log` file,
     the `packages` it wrote and, if it failed, the last lines of the log
     (`log_tail`). `failed` and `skipped` name those builds again. The first
     failure stops the rest; with `keep_going` the recipes that do not need the
@@ -1237,8 +1242,9 @@ def port_status(*, easy: bool = False, config=CONFIG) -> dict:
     `easy`: also rank the old recipes that `build` would build (below a recipe
     folder of emforge.toml), easiest first, in `easy`: one entry per recipe
     with its `packages`, `ready` (everything of ours it needs is ported; else
-    `needs` names what only old recipes produce), `score` (lower is easier)
-    and the `reasons` for it. See `_ease` for the rules.
+    `needs` names what only old recipes produce, `unavailable` what no recipe
+    produces and the channels do not have), `own_tests`, `score` (lower is
+    easier) and the `reasons` for it. See `_rank` and `_ease` for the rules.
     """
     if not easy:
         return port.status(config_module.load(Path(config)))
