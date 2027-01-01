@@ -758,6 +758,7 @@ def rerun(*workflows: str, hours: int = 24, attempts: int = 10, config=CONFIG, d
 
 
 WAIT = "wait"  # the check (a job of the test workflow) that fails while a pull request waits
+WAITING_LABEL = "waiting-for-pr"  # the label it has meanwhile
 
 
 def _wait_reasons(config, runner: Runner, number: int, path, known: dict) -> tuple[list[int], list[str]]:
@@ -801,16 +802,25 @@ def _not_ready_yet(config, runner: Runner, other: int, published: bool, path, kn
     return None
 
 
-def waiting(number: int, *, config=CONFIG) -> dict:
+def waiting(number: int, *, config=CONFIG, dry_run: bool = False) -> dict:
     """Does pull request `number` wait for another one?
 
     `waits_for`: the numbers its lines `@<bot> wait for #...` name; `reasons`:
     one for each that is not ready (empty: nothing to wait for any more).
+    The pull request gets the label `WAITING_LABEL` while it waits and loses
+    it when it does not (`label`: True if that worked).
     Run it on the default branch: the recipes there say which packages a
     merged pull request should have published.
     """
-    others, reasons = _wait_reasons(config_module.load(Path(config)), Runner(), number, config, {})
-    return {"number": number, "waits_for": others, "reasons": reasons}
+    path, config = config, config_module.load(Path(config))
+    runner = Runner(dry_run)
+    others, reasons = _wait_reasons(config, runner, number, path, {})
+    try:
+        github.set_label(runner, config.root, number, WAITING_LABEL, bool(reasons))
+        label = True
+    except Error:  # (a pull request from a fork may not change labels; the check says the same)
+        label = False
+    return {"number": number, "waits_for": others, "reasons": reasons, "label": label}
 
 
 def wake(*, config=CONFIG, dry_run: bool = False) -> dict:

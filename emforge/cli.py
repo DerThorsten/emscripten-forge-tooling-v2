@@ -448,14 +448,16 @@ def waiting(number: int, common: Common = Common()):
     it changed must be in the index of the channel (needed if this pull
     request is built with them). Exits with code 1 while something is not ready: the job `wait`
     of the test workflow runs this, so a waiting pull request builds nothing
-    and is not merged. Run it on the default branch. Needs `gh`.
+    and is not merged. It also sets the label `waiting-for-pr` on the pull
+    request while it waits and takes it off when it does not (the label must
+    exist). Run it on the default branch. Needs `gh`.
 
     Parameters
     ----------
     number
         The number of the pull request.
     """
-    result = api.waiting(number, config=common.config)
+    result = api.waiting(number, config=common.config, dry_run=common.dry_run)
     _emit(common, result, [f"waits: {reason}" for reason in result["reasons"]] or ["nothing to wait for"])
     if result["reasons"]:
         raise SystemExit(1)
