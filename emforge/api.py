@@ -760,7 +760,7 @@ def rerun(*workflows: str, hours: int = 24, attempts: int = 10, config=CONFIG, d
 WAIT = "wait"  # the check (a job of the test workflow) that fails while a pull request waits
 
 
-def _wait_reasons(config, runner: Runner, number: int, path) -> tuple[list[int], list[str]]:
+def _wait_reasons(config, runner: Runner, number: int, path, known: dict) -> tuple[list[int], list[str]]:
     """What pull request `number` waits for (`github.waits`), and why each of those is not ready.
 
     Ready: merged. With "publish of" also: the packages of the recipes it
@@ -768,29 +768,37 @@ def _wait_reasons(config, runner: Runner, number: int, path) -> tuple[list[int],
     index, not the files: a build solves with the index, which prefix.dev
     writes some time after an upload.
     `path`: the config file (the recipes are only rendered if needed).
+    `known`: an empty dict that keeps what was found, for the next pull request.
     """
-    others, reasons, outputs, indexes = github.waits(runner, config.root, number, config.bot), [], None, {}
-    for other, published in others.items():
-        found = github.merge_state(runner, config.root, other)
-        if found["state"] != "merged":
-            reasons.append(f"#{other} is not merged" if found["state"] == "open" else f"#{other} was closed without a merge; delete the line")
-            continue
-        if not published:
-            continue
-        if outputs is None:
-            outputs = _load(path, None)[1]
+    others = github.waits(runner, config.root, number, config.bot)
+    reasons = [_not_ready_yet(config, runner, other, published, path, known) for other, published in others.items()]
+    return list(others), [reason for reason in reasons if reason]
+
+
+def _not_ready_yet(config, runner: Runner, other: int, published: bool, path, known: dict) -> str | None:
+    """Why a pull request still has to wait for `other`; see `_wait_reasons`."""
+    if other not in known:
+        known[other] = github.merge_state(runner, config.root, other)
+    found = known[other]
+    if found["state"] != "merged":
+        return f"#{other} is not merged" if found["state"] == "open" else f"#{other} was closed without a merge; delete the line"
+    if not published:
+        return None
+    if "missing" not in found:
+        if "outputs" not in known:
+            known["outputs"] = _load(path, None)[1]
         files = [config.root / f for f in found["files"]]
-        missing = set()
-        for output in outputs:
+        found["missing"] = set()
+        for output in known["outputs"]:
             if any(f.is_relative_to(output.recipe_dir) for f in files):
-                if output.platform not in indexes:
-                    indexes[output.platform] = _index_files(_channel_index(config, output.platform))
-                if _file_name(output) not in indexes[output.platform]:
-                    missing.add(_file_name(output))
-        if missing:
-            shown = ", ".join(sorted(missing)[:3]) + (", ..." if len(missing) > 3 else "")
-            reasons.append(f"#{other} is merged, but {len(missing)} of its packages are not in the channel's index yet ({shown})")
-    return list(others), reasons
+                if output.platform not in known:
+                    known[output.platform] = _index_files(_channel_index(config, output.platform))
+                if _file_name(output) not in known[output.platform]:
+                    found["missing"].add(_file_name(output))
+    if missing := found["missing"]:
+        shown = ", ".join(sorted(missing)[:3]) + (", ..." if len(missing) > 3 else "")
+        return f"#{other} is merged, but {len(missing)} of its packages are not in the channel's index yet ({shown})"
+    return None
 
 
 def waiting(number: int, *, config=CONFIG) -> dict:
@@ -801,7 +809,7 @@ def waiting(number: int, *, config=CONFIG) -> dict:
     Run it on the default branch: the recipes there say which packages a
     merged pull request should have published.
     """
-    others, reasons = _wait_reasons(config_module.load(Path(config)), Runner(), number, config)
+    others, reasons = _wait_reasons(config_module.load(Path(config)), Runner(), number, config, {})
     return {"number": number, "waits_for": others, "reasons": reasons}
 
 
@@ -815,10 +823,10 @@ def wake(*, config=CONFIG, dry_run: bool = False) -> dict:
     path, config = config, config_module.load(Path(config))
     runner = Runner(dry_run)
     base = github.default_branch(runner, config.root)
-    result = {"started": [], "waiting": []}
+    result, known = {"started": [], "waiting": []}, {}
     for pull_request in github.waiting_ones(runner, config.root, base, WAIT):
         entry = {key: pull_request[key] for key in ("number", "title", "url")}
-        others, reasons = _wait_reasons(config, runner, pull_request["number"], path)
+        others, reasons = _wait_reasons(config, runner, pull_request["number"], path, known)
         if not reasons and pull_request["isCrossRepository"]:
             reasons = ["is from a fork: its owner has to update the branch"]
         if reasons:
