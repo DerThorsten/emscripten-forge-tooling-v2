@@ -120,7 +120,8 @@ def pin(*names: str, common: Common = Common()):
     built with them is then missing on the channel: `emforge migrate` rebuilds
     it. Only a pin written in one line (`name: [1.*]`) is changed.
 
-    Only the file is changed; nothing is committed. With --dry-run nothing is
+    The pins are written to the pins file (`pins` in emforge.toml), without
+    one to the variant file. Only that file is changed; nothing is committed. With --dry-run nothing is
     changed: it shows the pins it would write.
     """
     changes = api.pin(*names, config=common.config, dry_run=common.dry_run)
@@ -263,8 +264,8 @@ def build(
 def bump(*names: str, pull_requests: bool = False, limit: int | None = None, group_wave: int = 10, common: Common = Common()):
     """Update recipes to the newest released version of their source.
 
-    Looks the version up at PyPI, npm, CRAN or in the tags of the source's
-    git repository (else it asks for the file of the next versions), then
+    Looks the version up at PyPI, npm, CRAN, ftp.gnu.org or in the tags of the
+    source's git repository (else it asks for the file of the next versions), then
     changes version, checksum and build number in the recipe. Only the files are changed; nothing is committed or built.
     With --dry-run nothing is changed: it shows what is out of date.
 
@@ -350,11 +351,6 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
     names
         Only these: package names, or folders with recipes (default: all).
     pull_requests
-        Also open one that deletes each finished migration file, and one
-        per recipe with pins that are behind (branch pin/<package>-<hash>):
-        it moves the pins and adds the migration files, and a person merges
-        it (label `automerge` only if nothing else is built with the
-        package; closing it declines that pin).
         Open one pull request per ready recipe that raises its build number,
         with the labels `migration` and `automerge` (the repo must have them), from a branch
         migrate/<package>-<hash of version and variants>. A branch that has
@@ -363,6 +359,11 @@ def migrate(*names: str, pull_requests: bool = False, limit: int = 10, max_missi
         default branch checked out without changes, with its history.
         `emforge automerge` merges them when they are green. Those of native recipes
         are only opened and closed on Linux.
+        Also open one that deletes each finished migration file, and one
+        per recipe with pins that are behind (branch pin/<package>-<hash>):
+        it moves the pins and adds the migration files, and a person merges
+        it (label `automerge` only if nothing else is built with the
+        package; closing it declines that pin).
     limit
         Open at most this many pull requests.
     max_missing

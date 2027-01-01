@@ -1,7 +1,8 @@
 """The one place where emforge touches the outside world.
 
-Everything with an effect (build, upload, git commit/push, pull requests) goes
-through `Runner.run`. With `dry_run` the command is recorded and printed
+Everything with an effect (build, upload, git commit/push, pull requests,
+downloads, deleting local files) goes through a `Runner`. With `dry_run` the
+command is recorded and printed
 instead of executed, so all logic before it still runs for real. Tests use the
 same recorder.
 """

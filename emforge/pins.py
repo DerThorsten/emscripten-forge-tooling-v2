@@ -1,4 +1,4 @@
-"""The pins of the variant file: which there are, and whether a version fits."""
+"""The pins of the variant file and the pins file: which there are, and whether a version fits."""
 
 import re
 

@@ -3,6 +3,7 @@
 A migration is a change of a pin in the variant file. The packages built with
 it then have other file names, which are not on the channel (`migrate` in
 `api.py` finds them). A raised build number is what makes CI build them.
+A migration file (`Migration`) asks for the same where no file name changes.
 """
 
 import hashlib
