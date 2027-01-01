@@ -788,14 +788,17 @@ def _pin_problem(config, runner: Runner, outputs: list[Output], recipes: dict, c
             updated = bump_rules.render_text(config, first, github.file_at(runner, config.root, path, commit))
         except RuntimeError as error:
             return f"{path} does not render: {error}"
-        new = {o.name: Version(o.version) for o in updated}
+        # (a recipe may have a package in several versions: python 3.14 and 3.15)
+        new = defaultdict(set)
+        for o in updated:
+            new[o.name].add(Version(o.version))
         old = {(o.name, o.version) for o in outputs if o.recipe_dir == recipe_dir}
         for spec, needed_by in sorted(pins):
             for name, version in old:
                 if spec.split()[0] == name and name in new and (wanted := MatchSpec(spec).version):
                     wanted = VersionSpec(wanted)
-                    if wanted.matches(Version(version)) and not wanted.matches(new[name]):
-                        return f"{needed_by} needs {spec}, the new version is {new[name]}"
+                    if wanted.matches(Version(version)) and not any(wanted.matches(v) for v in new[name]):
+                        return f"{needed_by} needs {spec}, the new version is {', '.join(sorted(map(str, new[name])))}"
     return None
 
 
