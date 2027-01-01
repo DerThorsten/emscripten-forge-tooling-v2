@@ -68,16 +68,22 @@ def tested_packages(runner: Runner, root: Path, workflow: str, since: str, folde
     """Download the packages that `workflow` built for the pull requests merged since the git ref `since`.
 
     Per commit: its pull requests that are not from a fork, and of each the
-    last successful run of `workflow` (a file name) on its last commit. The
+    last finished run of `workflow` (a file name) on its last commit. The
     artifacts `packages-*` of a run end up in `folder/<run>/<artifact>/<platform>/`.
+    The run may have failed (a Mac job that got no machine, one platform):
+    what counts is the signature of each package (`signed_by`), and a job
+    only signs when all it built passed.
     """
     for commit in _read(runner, root, ["git", "rev-list", f"{since}..HEAD"]).split():
         own = "[.[] | select(.head.repo.full_name == .base.repo.full_name) | .head.sha]"
         for head in json.loads(_read(runner, root, ["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{commit}/pulls", "--jq", own])):
-            cmd = ["gh", "run", "list", "--commit", head, "--workflow", workflow, "--status", "success", "--limit", "1", "--json", "databaseId"]
+            cmd = ["gh", "run", "list", "--commit", head, "--workflow", workflow, "--status", "completed", "--limit", "1", "--json", "databaseId"]
             for run in json.loads(_read(runner, root, cmd)):
                 number = str(run["databaseId"])
-                runner.run(["gh", "run", "download", number, "--pattern", "packages-*", "--dir", folder / number], cwd=root)
+                try:
+                    runner.run(["gh", "run", "download", number, "--pattern", "packages-*", "--dir", folder / number], cwd=root)
+                except Error:  # (a run without packages: nothing to take from it)
+                    pass
 
 
 def signed_by(runner: Runner, root: Path, file: Path, workflow: str) -> bool:

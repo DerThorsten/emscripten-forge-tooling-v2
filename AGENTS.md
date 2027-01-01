@@ -352,7 +352,9 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
 - `build --since <ref> --reuse <workflow file>` does not build a recipe again
   (status `reused`) whose packages that workflow built when it tested a pull
   request merged since the ref. It downloads the artifacts `packages-*` of
-  the last successful run on each such pull request (not from a fork) into
+  the last finished run on each such pull request (not from a fork; the run
+  may have failed, e.g. a Mac job that got no machine: a job signs only when
+  all it built passed, and only signed packages are taken) into
   `output/reuse` and takes a recipe's packages from there only if all that
   the channel lacks are there under the file names the recipe renders to
   now, each with GitHub's attestation that a run of that workflow in this
