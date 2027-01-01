@@ -90,6 +90,40 @@ def signed_by(runner: Runner, root: Path, file: Path, workflow: str) -> bool:
     return True
 
 
+def failed_runs(runner: Runner, root: Path, workflow: str, since: str) -> list[dict]:
+    """The failed runs of `workflow` (a file name) created since `since` (ISO time), oldest first.
+
+    Each as GitHub's API describes it, plus `stranded`: the names of its
+    failed jobs that never got a machine (no runner, no step), `other`: those
+    that failed on one, and `current`: is it what a person still waits for
+    (the last commit of an open pull request, or of its branch for other events)?
+    """
+    api = "repos/{owner}/{repo}"
+    cmd = ["gh", "api", "--method", "GET", f"{api}/actions/workflows/{workflow}/runs", "-f", "status=failure", "-f", f"created=>={since}", "-f", "per_page=100"]
+    open_ones = json.loads(_read(runner, root, ["gh", "pr", "list", "--state", "open", "--limit", "1000", "--json", "headRefName,headRefOid"]))
+    heads = {(p["headRefName"], p["headRefOid"]) for p in open_ones}
+    found = []
+    for run in json.loads(_read(runner, root, cmd))["workflow_runs"]:
+        jobs = json.loads(_read(runner, root, ["gh", "api", f"{api}/actions/runs/{run['id']}/jobs?per_page=100"]))["jobs"]
+        failed = [j for j in jobs if j["conclusion"] in ("failure", "cancelled", "timed_out")]
+        stranded = [j["name"] for j in failed if not j["runner_name"] and not j["steps"]]
+        if run["event"] == "pull_request":
+            current = (run["head_branch"], run["head_sha"]) in heads
+        else:
+            try:
+                tip = runner.read(["gh", "api", f"{api}/branches/{run['head_branch']}", "--jq", ".commit.sha"], cwd=root).strip()
+            except subprocess.CalledProcessError:  # (the branch is gone)
+                tip = None
+            current = tip == run["head_sha"]
+        found.append(run | {"stranded": stranded, "other": [j["name"] for j in failed if j["name"] not in stranded], "current": current})
+    return sorted(found, key=lambda run: run["id"])
+
+
+def rerun_failed(runner: Runner, root: Path, run: int) -> None:
+    """Run the failed jobs of a run again."""
+    runner.run(["gh", "run", "rerun", str(run), "--failed"], cwd=root)
+
+
 def file_at(runner: Runner, root: Path, path: str, commit: str) -> str:
     """The text of the file `path` in `commit`."""
     return _read(runner, root, ["gh", "api", "-H", "Accept: application/vnd.github.raw+json", f"repos/{{owner}}/{{repo}}/contents/{path}?ref={commit}"])

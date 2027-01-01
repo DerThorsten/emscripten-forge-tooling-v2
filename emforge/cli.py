@@ -410,6 +410,32 @@ def automerge(*, limit: int = 10, common: Common = Common()):
 
 
 @app.command
+def rerun(*workflows: str, hours: int = 24, attempts: int = 10, common: Common = Common()):
+    """Run again the jobs that failed only because GitHub had no machine for them.
+
+    GitHub drops a job that waited 15 minutes for a Mac runner. Of the failed
+    runs of the given workflows, those are started again whose failed jobs
+    all never got a machine. A run is left alone if nobody waits for it any
+    more (its pull request is closed or has a newer commit; for other runs:
+    its branch has a newer commit), if another of its jobs really failed, or
+    after `--attempts` tries. Needs `gh`.
+
+    Parameters
+    ----------
+    workflows
+        File names of workflows, e.g. test-recipes.yaml.
+    hours
+        Only runs started in the last this many hours.
+    attempts
+        Give up on a run after this many tries.
+    """
+    result = api.rerun(*workflows, hours=hours, attempts=attempts, config=common.config, dry_run=common.dry_run)
+    lines = [f"{'would run again' if common.dry_run else 'running again'}: {r['workflow']} {r['run']} on {r['branch']} ({', '.join(r['jobs'])})" for r in result["rerun"]]
+    lines += [f"left: {r['workflow']} {r['run']} on {r['branch']} ({r['reason']})" for r in result["left"]]
+    _emit(common, result, lines or ["no run has a job that got no machine"])
+
+
+@app.command
 def lint(*, platform: str | None = None, common: Common = Common()):
     """Check all recipes against the repo rules; exits with code 1 if a rule is broken."""
     problems = api.lint(platform, config=common.config)

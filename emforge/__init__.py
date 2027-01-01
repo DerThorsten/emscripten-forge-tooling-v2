@@ -28,6 +28,7 @@ from .api import (  # noqa: E402  (Error has to exist first)
     prune,
     prune_channel,
     report,
+    rerun,
     sizes,
     status,
     upload,

@@ -66,7 +66,7 @@ being replaced. Fixes are still carried over from it with `emforge port` (planne
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `licenses`, `pin`, `bump`, `migrate`, `automerge`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `licenses`, `pin`, `bump`, `migrate`, `automerge`, `rerun`,
 `port add`, `port status`, `port update`.
 
 - `pin` writes pins into the variant file. Without names: one for every wasm
@@ -235,6 +235,12 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
     packages are there, or the pin or version changed. Not because a version
     update is open: if that is declined, a closed migration would count as
     declined too.
+- `rerun <workflow files>` starts again (`gh run rerun --failed`) the runs of
+  the last `--hours` (24) whose failed jobs all never got a machine (no
+  runner, no step: GitHub drops a job that waited 15 minutes for a Mac
+  runner). Not if nobody waits for the run any more (pull request closed or
+  with a newer commit; other events: the branch has a newer commit), if
+  another job really failed, or after `--attempts` (10) tries.
 - `automerge` merges (squashed to one commit, at most `--limit`, 10) the
   open pull requests with the label `automerge` that are ready, and lists the
   others with the label as `waiting` with the first reason found. `bump` and
