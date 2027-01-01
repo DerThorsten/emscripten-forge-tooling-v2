@@ -757,6 +757,78 @@ def rerun(*workflows: str, hours: int = 24, attempts: int = 10, config=CONFIG, d
     return result
 
 
+WAIT = "wait"  # the check (a job of the test workflow) that fails while a pull request waits
+
+
+def _wait_reasons(config, runner: Runner, number: int, path) -> tuple[list[int], list[str]]:
+    """What pull request `number` waits for (`github.waits`), and why each of those is not ready.
+
+    Ready: merged. With "publish of" also: the packages of the recipes it
+    changed (as they are here now) are in the index of our channel. The
+    index, not the files: a build solves with the index, which prefix.dev
+    writes some time after an upload.
+    `path`: the config file (the recipes are only rendered if needed).
+    """
+    others, reasons, outputs, indexes = github.waits(runner, config.root, number, config.bot), [], None, {}
+    for other, published in others.items():
+        found = github.merge_state(runner, config.root, other)
+        if found["state"] != "merged":
+            reasons.append(f"#{other} is not merged" if found["state"] == "open" else f"#{other} was closed without a merge; delete the line")
+            continue
+        if not published:
+            continue
+        if outputs is None:
+            outputs = _load(path, None)[1]
+        files = [config.root / f for f in found["files"]]
+        missing = set()
+        for output in outputs:
+            if any(f.is_relative_to(output.recipe_dir) for f in files):
+                if output.platform not in indexes:
+                    indexes[output.platform] = _index_files(_channel_index(config, output.platform))
+                if _file_name(output) not in indexes[output.platform]:
+                    missing.add(_file_name(output))
+        if missing:
+            shown = ", ".join(sorted(missing)[:3]) + (", ..." if len(missing) > 3 else "")
+            reasons.append(f"#{other} is merged, but {len(missing)} of its packages are not in the channel's index yet ({shown})")
+    return list(others), reasons
+
+
+def waiting(number: int, *, config=CONFIG) -> dict:
+    """Does pull request `number` wait for another one?
+
+    `waits_for`: the numbers its lines `@<bot> wait for #...` name; `reasons`:
+    one for each that is not ready (empty: nothing to wait for any more).
+    Run it on the default branch: the recipes there say which packages a
+    merged pull request should have published.
+    """
+    others, reasons = _wait_reasons(config_module.load(Path(config)), Runner(), number, config)
+    return {"number": number, "waits_for": others, "reasons": reasons}
+
+
+def wake(*, config=CONFIG, dry_run: bool = False) -> dict:
+    """Start the checks of the pull requests that waited and need not wait any more.
+
+    Of the open pull requests whose newest commit has the failed check `wait`:
+    `started` lists those whose checks were started again (`main` is merged
+    into the branch), `waiting` the others with their `reasons`.
+    """
+    path, config = config, config_module.load(Path(config))
+    runner = Runner(dry_run)
+    base = github.default_branch(runner, config.root)
+    result = {"started": [], "waiting": []}
+    for pull_request in github.waiting_ones(runner, config.root, base, WAIT):
+        entry = {key: pull_request[key] for key in ("number", "title", "url")}
+        others, reasons = _wait_reasons(config, runner, pull_request["number"], path)
+        if not reasons and pull_request["isCrossRepository"]:
+            reasons = ["is from a fork: its owner has to update the branch"]
+        if reasons:
+            result["waiting"].append(entry | {"reasons": reasons})
+        else:
+            github.start_checks(runner, config.root, pull_request)
+            result["started"].append(entry | {"waited_for": others})
+    return result
+
+
 def _not_ready(config, runner: Runner, outputs: list[Output], graph, bump: dict, bumps: list[dict]) -> str | None:
     """Why this pull request must not be merged now; None if it can be. `bumps`: all open ones with the label."""
     if bump["isCrossRepository"]:
@@ -802,6 +874,8 @@ def _checks_problem(config, bump: dict) -> str | None:
         if state == "SUCCESS":
             succeeded.append(name)
         elif state not in ("SKIPPED", "NEUTRAL"):
+            if name == WAIT:
+                return "waits for another pull request (see its check `wait`)"
             return f"check {name}: {state.lower()}"
     for platform in sorted({p for d in config.recipe_dirs for p in d.platforms}):
         if not any(platform in name for name in succeeded):

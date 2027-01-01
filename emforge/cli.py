@@ -437,6 +437,48 @@ def rerun(*workflows: str, hours: int = 24, attempts: int = 10, common: Common =
 
 
 @app.command
+def waiting(number: int, common: Common = Common()):
+    """Say whether a pull request waits for another one.
+
+    A pull request waits if a line of its description or of a comment says
+    `@<bot> wait for #85` (several numbers are possible; `bot` is the account
+    in emforge.toml). Only lines of people with write access and of the bot
+    count; delete the line to end the wait. #85 is ready when it is merged.
+    With `@<bot> wait for publish of #85` also the packages of the recipes
+    it changed must be in the index of the channel (needed if this pull
+    request is built with them). Exits with code 1 while something is not ready: the job `wait`
+    of the test workflow runs this, so a waiting pull request builds nothing
+    and is not merged. Run it on the default branch. Needs `gh`.
+
+    Parameters
+    ----------
+    number
+        The number of the pull request.
+    """
+    result = api.waiting(number, config=common.config)
+    _emit(common, result, [f"waits: {reason}" for reason in result["reasons"]] or ["nothing to wait for"])
+    if result["reasons"]:
+        raise SystemExit(1)
+
+
+@app.command
+def wake(common: Common = Common()):
+    """Start the checks of the pull requests that need not wait any more.
+
+    Looks at the open pull requests whose newest commit has the failed check
+    `wait` (see `emforge waiting --help`). If all that one waits for is ready,
+    or the line is gone, the default branch is merged into its branch, which
+    starts its checks; the others are listed with the reasons. Needs `gh`
+    with a token whose pushes start workflows, and the default branch checked
+    out without changes.
+    """
+    result = api.wake(config=common.config, dry_run=common.dry_run)
+    lines = [f"{'would start' if common.dry_run else 'started'}: #{p['number']} {p['title']}" for p in result["started"]]
+    lines += [f"waiting: #{p['number']} {p['title']} ({'; '.join(p['reasons'])})" for p in result["waiting"]]
+    _emit(common, result, lines or ["no pull request waits"])
+
+
+@app.command
 def lint(*, platform: str | None = None, common: Common = Common()):
     """Check all recipes against the repo rules; exits with code 1 if a rule is broken."""
     problems = api.lint(platform, config=common.config)

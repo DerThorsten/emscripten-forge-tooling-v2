@@ -4,6 +4,7 @@
 """
 
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -128,6 +129,62 @@ def failed_runs(runner: Runner, root: Path, workflow: str, since: str) -> list[d
 def rerun_failed(runner: Runner, root: Path, run: int) -> None:
     """Run the failed jobs of a run again."""
     runner.run(["gh", "run", "rerun", str(run), "--failed"], cwd=root)
+
+
+def waits(runner: Runner, root: Path, number: int, bot: str | None) -> dict[int, bool]:
+    """The pull requests that pull request `number` waits for -> must their packages be published too?
+
+    They are named in a line `@<bot> wait for #1 #2` (until they are merged)
+    or `@<bot> wait for publish of #1 #2` of its description or of a comment,
+    written by somebody with write access to the repo or by the bot.
+    Deleting the line ends the wait.
+    """
+    if not bot:
+        return {}
+    api = "repos/{owner}/{repo}"
+    texts = [json.loads(_read(runner, root, ["gh", "api", f"{api}/pulls/{number}"]))]
+    texts += json.loads(_read(runner, root, ["gh", "api", f"{api}/issues/{number}/comments?per_page=100"]))
+    found = {}
+    for text in texts:
+        if text["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR") or text["user"]["login"] == bot:
+            for publish, numbers in re.findall(rf"(?i)@{re.escape(bot)} wait for( publish of)?((?:[ ,]*#\d+)+)", text["body"] or ""):
+                for n in re.findall(r"\d+", numbers):
+                    found[int(n)] = found.get(int(n), False) or bool(publish)
+    return dict(sorted(found.items()))
+
+
+def merge_state(runner: Runner, root: Path, number: int) -> dict:
+    """`state` (open, closed or merged) and `files` (the paths it changes) of a pull request."""
+    api = f"repos/{{owner}}/{{repo}}/pulls/{number}"
+    found = json.loads(_read(runner, root, ["gh", "api", api]))
+    files = _read(runner, root, ["gh", "api", "--paginate", f"{api}/files?per_page=100", "--jq", ".[].filename"]).split("\n")
+    return {"state": "merged" if found["merged"] else found["state"], "files": [f for f in files if f]}
+
+
+def waiting_ones(runner: Runner, root: Path, base: str, check: str) -> list[dict]:
+    """The open pull requests into `base` whose newest commit has the failed check `check`, each with its `run`."""
+    found = []
+    for pull_request in _open_ones(runner, root, base, lambda p: True):
+        for job in pull_request["statusCheckRollup"]:
+            if job.get("name") == check and job.get("conclusion") == "FAILURE":
+                run = re.search(r"/runs/(\d+)", job.get("detailsUrl") or "")
+                found.append(pull_request | {"run": run and int(run[1])})
+                break
+    return found
+
+
+def start_checks(runner: Runner, root: Path, pull_request: dict) -> None:
+    """Start the checks of a pull request again, with `main` as it is now.
+
+    `main` is merged into its branch (a new commit, so the workflows of today
+    run). If the branch has all of `main` already, its run is started again.
+    """
+    try:
+        runner.run(["gh", "pr", "update-branch", str(pull_request["number"])], cwd=root)
+    except Error:
+        if not pull_request["run"]:
+            raise
+        runner.run(["gh", "run", "rerun", str(pull_request["run"])], cwd=root)
 
 
 def file_at(runner: Runner, root: Path, path: str, commit: str) -> str:

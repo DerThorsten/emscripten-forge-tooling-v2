@@ -33,4 +33,6 @@ from .api import (  # noqa: E402  (Error has to exist first)
     status,
     upload,
     verify,
+    waiting,
+    wake,
 )

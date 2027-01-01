@@ -69,7 +69,7 @@ being replaced. Fixes are still carried over from it with `emforge port`.
 
 ## What exists
 
-Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `licenses`, `pin`, `bump`, `migrate`, `automerge`, `rerun`,
+Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `report`, `upload`, `prune`, `prune-channel`, `delete`, `copy`, `lint`, `licenses`, `pin`, `bump`, `migrate`, `automerge`, `rerun`, `waiting`, `wake`,
 `port add`, `port status`, `port update`.
 
 - `pin` writes pins into the pins file (`pins` of emforge.toml; without it
@@ -246,6 +246,22 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   runner). Not if nobody waits for the run any more (pull request closed or
   with a newer commit; other events: the branch has a newer commit), if
   another job really failed, or after `--attempts` (10) tries.
+- A pull request waits for another one if a line of its description or of
+  a comment says `@<bot> wait for #85` (several numbers possible; only
+  lines of people with write access and of the bot count; deleting the line
+  ends the wait). #85 is ready when it is merged. With `wait for publish of
+  #85` also the packages of the recipes it changed, as the default branch
+  renders them, must be in the channel's index (the index, which lags: a
+  build solves with it).
+  - `waiting <number>` exits with 1 while something is not ready. The job
+    `wait` of the test workflow runs it on the default branch, and the build
+    jobs need that job: a waiting pull request builds nothing, and
+    `automerge` does not merge it (the check failed).
+  - `wake` merges the default branch into the branch of every open pull
+    request whose newest commit has the failed check `wait` and that need
+    not wait any more (`gh pr update-branch`; if the branch has all of it
+    already, the run is started again). The new commit has no failed check,
+    so nothing is kept to know what was started.
 - `automerge` merges (squashed to one commit, at most `--limit`, 10) the
   open pull requests with the label `automerge` that are ready, and lists the
   others with the label as `waiting` with the first reason found. `bump` and
