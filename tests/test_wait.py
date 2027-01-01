@@ -18,6 +18,8 @@ if args[:2] == ["repo", "view"]:
     print(json.dumps({{"defaultBranchRef": {{"name": "main"}}}}))
 elif args[:2] == ["pr", "list"]:
     print(json.dumps(data["open"]))
+elif args[:2] == ["pr", "edit"]:
+    (folder / "labels").write_text(" ".join(args[2:]))
 elif args[:2] in (["pr", "update-branch"], ["run", "rerun"]):
     if args[1] == "update-branch" and (folder / "up-to-date").exists():
         sys.exit("pull request branch already up-to-date")
@@ -89,8 +91,10 @@ def wake(github, **kwargs):  # noqa: F811
 
 def test_waiting(waiters):
     config = waiters.root / "emforge.toml"
-    assert emforge.waiting(10, config=config) == {"number": 10, "waits_for": [1], "reasons": ["#1 is not merged"]}
-    assert emforge.waiting(13, config=config) == {"number": 13, "waits_for": [], "reasons": []}
+    assert emforge.waiting(10, config=config) == {"number": 10, "waits_for": [1], "reasons": ["#1 is not merged"], "label": True}
+    assert (waiters.gh / "labels").read_text() == "10 --add-label waiting-for-pr"
+    assert emforge.waiting(13, config=config) == {"number": 13, "waits_for": [], "reasons": [], "label": True}
+    assert (waiters.gh / "labels").read_text() == "13 --remove-label waiting-for-pr"
     assert emforge.waiting(12, config=config)["waits_for"] == [3]
 
 

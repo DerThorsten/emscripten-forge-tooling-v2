@@ -173,6 +173,11 @@ def waiting_ones(runner: Runner, root: Path, base: str, check: str) -> list[dict
     return found
 
 
+def set_label(runner: Runner, root: Path, number: int, label: str, on: bool) -> None:
+    """Put a label on a pull request or take it off. The label has to exist in the repository."""
+    runner.run(["gh", "pr", "edit", str(number), "--add-label" if on else "--remove-label", label], cwd=root)
+
+
 def start_checks(runner: Runner, root: Path, pull_request: dict) -> None:
     """Start the checks of a pull request again, with `main` as it is now.
 

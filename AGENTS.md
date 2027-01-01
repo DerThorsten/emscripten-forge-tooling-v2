@@ -256,7 +256,10 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   - `waiting <number>` exits with 1 while something is not ready. The job
     `wait` of the test workflow runs it on the default branch, and the build
     jobs need that job: a waiting pull request builds nothing, and
-    `automerge` does not merge it (the check failed).
+    `automerge` does not merge it (the check failed). It also sets the
+    label `waiting-for-pr` while the pull request waits and takes it off
+    when it does not (so the waiting ones can be listed; the label is not
+    read by anything).
   - `wake` merges the default branch into the branch of every open pull
     request whose newest commit has the failed check `wait` and that need
     not wait any more (`gh pr update-branch`; if the branch has all of it
