@@ -21,12 +21,13 @@ elif args[:2] == ["pr", "list"]:
 elif args[:2] == ["pr", "edit"]:
     (folder / "labels").write_text(" ".join(args[2:]))
 elif args[:2] in (["pr", "update-branch"], ["run", "rerun"]):
-    if args[1] == "update-branch" and (folder / "up-to-date").exists():
-        sys.exit("pull request branch already up-to-date")
     with open(folder / "started", "a") as file:
         file.write(" ".join(args[1:]) + "\\n")
 else:
     assert args[0] == "api", args
+    if "/compare/main..." in args[1]:  # (how many commits of main the branch does not have)
+        print(0 if (folder / "up-to-date").exists() else 2)
+        sys.exit()
     path = [a for a in args if a.startswith("repos/")][0].split("/pulls/")[-1].split("/issues/")[-1]
     number = path.split("/")[0].split("?")[0]
     if "/comments" in path:

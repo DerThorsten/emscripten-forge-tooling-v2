@@ -178,17 +178,17 @@ def set_label(runner: Runner, root: Path, number: int, label: str, on: bool) -> 
     runner.run(["gh", "pr", "edit", str(number), "--add-label" if on else "--remove-label", label], cwd=root)
 
 
-def start_checks(runner: Runner, root: Path, pull_request: dict) -> None:
-    """Start the checks of a pull request again, with `main` as it is now.
+def start_checks(runner: Runner, root: Path, base: str, pull_request: dict) -> None:
+    """Start the checks of a pull request again, with `base` (main) as it is now.
 
-    `main` is merged into its branch (a new commit, so the workflows of today
-    run). If the branch has all of `main` already, its run is started again.
+    `base` is merged into its branch (a new commit, so the workflows of today
+    run). If the branch has all of `base` already, its run is started again:
+    `gh pr update-branch` does nothing then, and says so with exit code 0.
     """
-    try:
+    compare = f"repos/{{owner}}/{{repo}}/compare/{base}...{pull_request['headRefName']}"
+    if int(_read(runner, root, ["gh", "api", compare, "--jq", ".behind_by"])) or not pull_request["run"]:
         runner.run(["gh", "pr", "update-branch", str(pull_request["number"])], cwd=root)
-    except Error:
-        if not pull_request["run"]:
-            raise
+    else:
         runner.run(["gh", "run", "rerun", str(pull_request["run"])], cwd=root)
 
 

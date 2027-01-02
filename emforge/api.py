@@ -841,7 +841,7 @@ def wake(*, config=CONFIG, dry_run: bool = False) -> dict:
         if reasons:
             result["waiting"].append(entry | {"reasons": reasons})
         else:
-            github.start_checks(runner, config.root, pull_request)
+            github.start_checks(runner, config.root, base, pull_request)
             result["started"].append(entry | {"waited_for": others})
     return result
 
