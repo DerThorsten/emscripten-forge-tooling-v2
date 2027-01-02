@@ -227,11 +227,10 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
     `names`: package names or folders with recipes (default: all recipes).
     One entry per recipe: its `status` (updated, up to date, skipped, unknown,
     outdated: not updated because of `limit`, blocked: another member of its
-    update group cannot be updated, waiting: in a later wave of its group, or
-    an R package whose newer version conda-forge does not have natively yet),
+    update group cannot be updated, waiting: in a later wave of its group),
     its `group` if it names one, the `current` version, the
     `latest` one and the `version` it was updated to, and the `reason` when it
-    was skipped, the newest version is not known or not the one taken;
+    was skipped or the newest version is not known;
     `patches_failed`: the patches of the recipe that do not apply to the new
     source (it is updated all the same), `patches_unchecked`: why they could
     not be tried; `found_by: probing` if the

@@ -132,7 +132,7 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   says `found_by: probing`; `up to date` then only means that none of the
   next versions is there, a skipped number hides what comes after it.
   `--dry-run` shows what is out of
-  date. A recipe sets `extra: version-updates: {allow, reason, repo, conda-forge}`
+  date. A recipe sets `extra: version-updates: {allow, reason, repo}`
   (`allow`: major (default), minor, patch, none, or a limit such as "<5";
   `repo`: where the tags are); the old `extra: skip-auto-updates: true`
   still opts out. Prereleases are never taken. It only changes files in the
@@ -148,15 +148,6 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   not be tried. The recipe is updated all the same; the pull request's text
   starts with these patches. Only the sources of the recipe's first output
   and platform are looked at.
-- `bump` takes an R package (`r-*` with a CRAN source) only to a version that
-  conda-forge has natively (linux-64 or noarch, asked per package at
-  api.anaconda.org): it is cross built against that package and must have
-  the same version. `waiting`: there is no newer one, the reason names both
-  versions; if there is one but not CRAN's newest, that one is taken with the
-  same reason. No limit if conda-forge does not have the package at all.
-  `extra: version-updates: conda-forge: false` turns this off, `true` turns it
-  on for another package. It does not look at which R versions the native
-  package is built for.
 - `extra: version-updates: group: <name>`: recipes that belong together
   (passagemath). Naming one in `bump` means all of them. If a member is
   neither outdated nor up to date (also with `allow: none`), the outdated ones

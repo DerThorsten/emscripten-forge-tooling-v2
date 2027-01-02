@@ -272,9 +272,6 @@ def bump(*names: str, pull_requests: bool = False, limit: int | None = None, gro
     A recipe says what it allows in its `extra` section:
     `version-updates: {allow: minor, reason: ...}` with major (default),
     minor, patch, none, or a limit such as "<5". Prereleases are never taken.
-    An R package from CRAN only goes to versions conda-forge has natively
-    (`waiting` if there is no newer one); `conda-forge: false` turns this off,
-    `true` turns it on for any other package.
 
     The recipe's patches are tried on the new source; those that do not apply
     are listed (and named in the pull request), the recipe is updated anyway.
