@@ -11,8 +11,11 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+
+from emforge import linked
 
 DATA = Path(__file__).parent / "data" / "repo"
 
@@ -411,6 +414,23 @@ def test_licenses(repo):
     assert [e["package"] for e in run("licenses", "gpl-app", "plain")] == ["gpl-app"]
     # and only app takes the license files along
     assert [(p["rule"], p["package"]) for p in run("lint")] == [("license", "gpl-app")]
+
+
+@pytest.mark.parametrize(
+    "license, flagged",
+    [
+        ("GPL-2.0-only WITH GCC-exception-2.0", False),
+        ("GPL-2.0-only WITH Classpath-exception-2.0", False),
+        ("LGPL-3.0-only WITH LGPL-3.0-linking-exception", False),
+        ("GPL-2.0-only WITH GCC-exception-2.0 AND GPL-3.0-only", True),
+        ("GPL-3.0-only WITH Bison-exception-2.2", True),  # about generated code, not linking
+    ],
+)
+def test_licenses_linking_exception(license, flagged):
+    config = SimpleNamespace(static=["lib-static"], header_only=[])
+    lib = SimpleNamespace(name="lib-static", license=license, requirements={"host": [], "run": []})
+    app = SimpleNamespace(name="app", license="MIT", requirements={"host": ["lib-static"], "run": []})
+    assert linked.licenses(config, [lib, app])[0]["flags"] == (["lib-static"] if flagged else [])
 
 
 def test_lint_code_lists(repo):

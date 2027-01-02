@@ -7,6 +7,8 @@ from .config import Config
 from .render import Output
 
 COPYLEFT = ("LGPL", "GPL", "AGPL")  # weakest first
+# a license with an exception that lets any program be linked with the library
+LINKING_EXCEPTION = re.compile(r"\S+\s+WITH\s+(GCC-exception|Classpath-exception|LLVM-exception|WxWindows-exception|FLTK-exception|\S*linking-exception)\S*")
 
 
 def linked(config: Config, outputs: list[Output]) -> dict[str, set[str]]:
@@ -65,7 +67,8 @@ def licenses(config: Config, outputs: list[Output]) -> list[dict]:
     """For every package with linked code: its license, the licenses linked into it, and which of them to look at.
 
     `flags`: linked packages with a stronger copyleft license than the package
-    names itself (it says MIT, but has an LGPL or GPL library inside). A hint
+    names itself (it says MIT, but has an LGPL or GPL library inside). Not a
+    linked `GPL-2.0-only WITH GCC-exception-2.0`: it permits linking. A hint
     for a person: only the names of the licenses are compared.
     """
     license = {}
@@ -75,6 +78,6 @@ def licenses(config: Config, outputs: list[Output]) -> list[dict]:
     for name, names in sorted(linked(config, outputs).items()):
         if names and name not in {*config.static, *config.header_only}:
             inside = {other: license.get(other) for other in sorted(names)}
-            flags = [other for other, value in inside.items() if _copyleft(value) > _copyleft(license[name])]
+            flags = [other for other, value in inside.items() if _copyleft(LINKING_EXCEPTION.sub("", value or "")) > _copyleft(license[name])]
             found.append({"package": name, "license": license[name], "linked": inside, "flags": flags})
     return found
