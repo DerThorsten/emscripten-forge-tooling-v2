@@ -12,11 +12,7 @@ section:
         repo: https://github.com/madler/zlib   # where the tags are, if the
                                                # source url does not say
         group: passagemath  # recipes with the same group are updated together
-        conda-forge: false  # do (not) stay at the versions conda-forge has;
-                            # default: true for r-* packages from CRAN
 
-R packages are cross built against the native ones of conda-forge, which must
-have the same version (`native_versions`).
 `skip-auto-updates: true` (the old way to opt out) is the same as `allow: none`.
 A group is updated if all its members can be (`group_problem`), in waves if it
 is large (`_next_wave` in `api.py`).
@@ -120,21 +116,6 @@ def index_versions(url: str) -> list[str] | None:
         return None
     # (nothing at all: not understood, which is not "nothing newer")
     return [v for v in versions if re.fullmatch(VERSION, v)] or None
-
-
-def native_versions(name: str) -> list[str]:
-    """The versions of a package that conda-forge has for linux-64 or noarch, oldest first, spelled as at CRAN
-    (2.10_26 -> 2.10-26); empty if conda-forge does not have the package."""
-    try:
-        with _host_locks["api.anaconda.org"]:
-            files = _json(f"https://api.anaconda.org/package/conda-forge/{name}")["files"]
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return []
-        raise
-    # (a withdrawn file has the label "broken" instead of "main")
-    versions = {f["version"].replace("_", "-") for f in files if f["attrs"].get("subdir") in ("linux-64", "noarch") and "main" in f["labels"]}
-    return sorted((v for v in versions if re.fullmatch(VERSION, v)), key=_key)
 
 
 def allowed(allow: str, current: str, version: str) -> bool:
@@ -250,9 +231,7 @@ def check(config: Config, runner: Runner, outputs: list[Output]) -> dict:
     """Is there a newer version for the recipe of `outputs` (all of one recipe)?
 
     `status` is `outdated` if so (`version`: the one to update to), else it
-    says with `reason` why not (`waiting`: conda-forge does not have a newer
-    native package yet; if it has one, but not the newest, an `outdated` entry
-    has that reason). `found_by: probing` if no list of versions was
+    says with `reason` why not. `found_by: probing` if no list of versions was
     found and the next ones were tried: there may be newer ones.
     """
     first = outputs[0]
@@ -295,18 +274,7 @@ def check(config: Config, runner: Runner, outputs: list[Output]) -> dict:
     newer = sorted((v for v in versions if _key(v) > _key(current)), key=_key)
     if not newer:
         return done("up to date")
-    entry["latest"] = latest = newer[-1]
-    if settings.get("conda-forge", first.name.startswith("r-") and re.match(CRAN, url)):
-        try:
-            native = native_versions(first.name)
-        except (OSError, ValueError) as error:
-            return done("unknown", f"cannot read the versions of {first.name} on conda-forge: {error}")
-        if native:  # (else there is no native package it could differ from)
-            newer = [v for v in native if _key(v) > _key(current)]
-            if _key(native[-1]) < _key(latest):
-                entry["reason"] = f"the newest native {first.name} on conda-forge is {native[-1]}, not {latest}"
-            if not newer:
-                return done("waiting")
+    entry["latest"] = newer[-1]
     newer = [v for v in newer if allowed(allow, current, v)]
     if not newer:
         return done("skipped", settings.get("reason") or f"the recipe only allows {allow} updates")

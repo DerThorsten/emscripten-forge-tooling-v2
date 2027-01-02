@@ -375,31 +375,3 @@ def test_an_r_package(repo, web):
     source(repo, "1.8.5", f"{cran}/up_${{{{ version }}}}.tar.gz")  # (its package version would be 1.8-17)
     result, _ = bump(repo)
     assert result["status"] == "unknown" and "replace" in result["reason"]
-
-
-@pytest.mark.parametrize(
-    "native, settings, status, version, reason",
-    [
-        (["1.8_5"], "", "waiting", None, "the newest native r-up on conda-forge is 1.8-5, not 1.8-17"),
-        (["1.8_5", "1.8_9", "1.8_10"], "", "updated", "1.8-10", "the newest native r-up on conda-forge is 1.8-10, not 1.8-17"),
-        (["1.8_5", "1.8_17"], "", "updated", "1.8-17", None),
-        (None, "", "updated", "1.8-17", None),  # conda-forge does not have the package at all
-        (["1.8_5"], "extra:\n  version-updates:\n    conda-forge: false\n", "updated", "1.8-17", None),
-    ],
-)
-def test_an_r_package_waits_for_conda_forge(repo, web, native, settings, status, version, reason):
-    cran = "https://cran.r-project.org/src/contrib"
-    source(repo, "1.8-5", f"\n  - {cran}/up_${{{{ version }}}}.tar.gz\n  - {cran}/Archive/up/up_${{{{ version }}}}.tar.gz", '${{ version | replace("-", "_") }}')
-    recipe = repo / "recipes/recipes_wasm/up/recipe.yaml"
-    recipe.write_text(recipe.read_text().replace("package:\n  name: up\n", "package:\n  name: r-up\n") + settings)
-    web["https://cran.r-project.org/web/packages/up/DESCRIPTION"] = b"Package: up\nVersion: 1.8-17\n"
-    web[f"{cran}/up_1.8-17.tar.gz"] = b"new"
-    web[f"{cran}/Archive/up/up_1.8-10.tar.gz"] = b"not the newest"  # (the second url of the source)
-    if native is not None:
-        files = [{"version": v, "attrs": {"subdir": "linux-64"}, "labels": ["main"]} for v in native]
-        files.append({"version": "1.8_17", "attrs": {"subdir": "linux-64"}, "labels": ["broken"]})
-        files.append({"version": "1.8_17", "attrs": {"subdir": "win-64"}, "labels": ["main"]})
-        web["https://api.anaconda.org/package/conda-forge/r-up"] = json.dumps({"files": files}).encode()
-    (result,) = emforge.bump("r-up", config=repo / "emforge.toml")
-    assert (result["status"], result.get("version"), result.get("reason"), result["latest"]) == (status, version, reason, "1.8-17")
-    assert f"  version: {version or '1.8-5'}\n" in recipe.read_text()
