@@ -93,7 +93,9 @@ Commands: `list`, `status`, `dependents`, `order`, `build`, `verify`, `sizes`, `
   `licenses` shows, from the rendered recipes, what is linked into each
   package (through any number of listed packages) and flags a linked license
   with a stronger copyleft (LGPL < GPL < AGPL; of `A OR B` the weaker) than
-  the package names itself. It compares names only and always exits with 0.
+  the package names itself. A linked license with an exception that permits
+  linking (`GPL-2.0-only WITH GCC-exception-2.0`; `LINKING_EXCEPTION` in
+  `linked.py`) is not flagged. It compares names only and always exits with 0.
 
 - `port add` applies the ad-hoc fixes in `FIXES` of
   `emforge/port.py` to the copied `recipe.yaml` and reports each one that
